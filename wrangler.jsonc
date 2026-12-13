@@ -1,0 +1,20 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "tranfer-set",
+  "main": ".output/server/index.mjs",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": ".output/public"
+  },
+  // Cloudflare D1 database that stores everything (saved files, activity, templates, home page, logo).
+  // Create it once (guide, step 2) and paste its ID below. The ID is not a secret.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "transfer-set-db",
+      "database_id": "PASTE-YOUR-D1-DATABASE-ID-HERE"
+    }
+  ],
+  "observability": { "enabled": true }
+}

@@ -1,0 +1,82 @@
+/**
+ * Cloudflare D1 access (server only).
+ * The D1 binding is called `DB` (see wrangler.jsonc). src/server.ts hands the Worker `env` to this module.
+ * The tables are created automatically the first time the site runs (same SQL as d1/schema.sql).
+ */
+
+export type D1Result<T> = { results: T[] };
+export type D1Statement = {
+  bind: (...values: unknown[]) => D1Statement;
+  first: <T = Record<string, unknown>>() => Promise<T | null>;
+  all: <T = Record<string, unknown>>() => Promise<D1Result<T>>;
+  run: () => Promise<unknown>;
+};
+export type D1Database = {
+  prepare: (sql: string) => D1Statement;
+  batch: (statements: D1Statement[]) => Promise<unknown[]>;
+};
+
+type WorkerEnv = { DB?: D1Database } | undefined;
+type Holder = { __TS_ENV__?: WorkerEnv; __env__?: WorkerEnv };
+
+/** Called once per request by src/server.ts. */
+export function rememberWorkerEnv(env: unknown) {
+  (globalThis as Holder).__TS_ENV__ = (env ?? undefined) as Holder["__TS_ENV__"];
+}
+
+export const nowIso = () => new Date().toISOString();
+
+const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS profiles (id TEXT PRIMARY KEY, email TEXT, full_name TEXT, avatar_url TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, last_sign_in_at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS documents (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, name TEXT NOT NULL, data TEXT NOT NULL DEFAULT '{}', filled_count INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS documents_user_updated_idx ON documents (user_id, updated_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS activity_log (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, document_id TEXT, document_name TEXT NOT NULL, action TEXT NOT NULL CHECK (action IN ('created','saved','renamed','deleted')), details TEXT, created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS activity_log_user_created_idx ON activity_log (user_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS admin_login_attempts (id TEXT PRIMARY KEY, ip TEXT NOT NULL, success INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS admin_login_attempts_ip_idx ON admin_login_attempts (ip, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS site_config (id INTEGER PRIMARY KEY CHECK (id = 1), rev INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS kv_chunks (key TEXT NOT NULL, idx INTEGER NOT NULL, value TEXT NOT NULL, PRIMARY KEY (key, idx))`,
+  `CREATE TABLE IF NOT EXISTS home_content (id INTEGER PRIMARY KEY CHECK (id = 1), content TEXT NOT NULL DEFAULT '{}', updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS site_branding (id INTEGER PRIMARY KEY CHECK (id = 1), logo_data TEXT, updated_at TEXT NOT NULL)`,
+];
+
+let ready: Promise<D1Database> | undefined;
+
+/** Returns the D1 database, creating the tables on first use. Throws a clear message if the binding is missing. */
+export function getDb(): Promise<D1Database> {
+  // Nitro publishes the Worker env as globalThis.__env__; src/server.ts also remembers it as a backup.
+  const g = globalThis as Holder;
+  const db = g.__env__?.DB ?? g.__TS_ENV__?.DB;
+  if (!db) {
+    return Promise.reject(
+      new Error("The D1 database is not connected. Add a D1 binding named DB in wrangler.jsonc (see FIREBASE-CLOUDFLARE-GUIDE.md)."),
+    );
+  }
+  if (!ready) {
+    ready = db
+      .batch(SCHEMA.map((sql) => db.prepare(sql)))
+      .then(() => db)
+      .catch((e) => {
+        ready = undefined;
+        throw e;
+      });
+  }
+  return ready;
+}
+
+/* ---- big text (templates can be many MB; one D1 row holds at most 2 MB, so they are stored in pieces) ---- */
+const CHUNK_CHARS = 400_000;
+
+export async function readBigText(db: D1Database, key: string, fallback: string): Promise<string> {
+  const { results } = await db.prepare("SELECT value FROM kv_chunks WHERE key = ? ORDER BY idx").bind(key).all<{ value: string }>();
+  return results.length ? results.map((r) => r.value).join("") : fallback;
+}
+
+/** Statements that replace a big text; run them inside one db.batch so the swap is all-or-nothing. */
+export function bigTextStatements(db: D1Database, key: string, text: string): D1Statement[] {
+  const out: D1Statement[] = [db.prepare("DELETE FROM kv_chunks WHERE key = ?").bind(key)];
+  for (let i = 0, n = 0; i < text.length || n === 0; i += CHUNK_CHARS, n++) {
+    out.push(db.prepare("INSERT INTO kv_chunks (key, idx, value) VALUES (?, ?, ?)").bind(key, n, text.slice(i, i + CHUNK_CHARS)));
+  }
+  return out;
+}

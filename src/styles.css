@@ -1,0 +1,177 @@
+/*
+ * Tailwind v4 entry: config lives here, with no tailwind.config.js or PostCSS plugin.
+ * - Keep every @import in this top block, above @theme and the rest of the file. Install an
+ *   npm package before @importing its CSS. Never @import a remote URL (web fonts, CDN CSS): the
+ *   build resolves @import from the filesystem. Load those with a <link> in the head() of
+ *   src/routes/__root.tsx and name the family in a --font-* token in @theme inline below.
+ */
+@import "tailwindcss" source(none);
+@source "../src";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * Design system definition.
+ *
+ * The design lives in this file: oklch color tokens on the shadcn variables
+ * (--background, --foreground, --primary, --secondary, --muted, --accent, ...) plus
+ * new tokens as needed, font tokens, and custom styles and animations.
+ *
+ * The @theme inline block maps CSS custom properties to Tailwind utility
+ * classes (e.g. --color-primary -> bg-primary, text-primary).
+ *
+ * The :root and .dark blocks define the actual color values using oklch.
+ * All colors MUST use oklch format.
+ *
+ * To add a new semantic color:
+ * 1. Add the variable to :root (light value) and .dark (dark value)
+ * 2. Register it in @theme inline as --color-<name>: var(--<name>)
+ */
+
+@theme inline {
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+  --radius-3xl: calc(var(--radius) + 12px);
+  --radius-4xl: calc(var(--radius) + 16px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-ring-offset-background: var(--background);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-brand: var(--brand);
+  --color-brand-foreground: var(--brand-foreground);
+  --color-brand-soft: var(--brand-soft);
+  --color-warning: var(--warning);
+  --color-google-bg: var(--google-bg);
+  --color-google-border: var(--google-border);
+  --color-google-text: var(--google-text);
+  --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Instrument Serif", ui-serif, Georgia, serif;
+  --font-google: "Google Sans", "Geist", ui-sans-serif, system-ui, sans-serif;
+  --shadow-card: var(--shadow-card);
+  --shadow-sheet: var(--shadow-sheet);
+  --shadow-ink: var(--shadow-ink);
+  --animate-rise: rise 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+:root {
+  --radius: 0.875rem;
+  /* Transfer Set: clean white pages with registry green */
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.22 0.03 155);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.2 0.012 155);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.2 0.012 155);
+  --primary: oklch(0.5 0.13 150);
+  --primary-foreground: oklch(0.99 0 0);
+  --secondary: oklch(0.965 0.018 150);
+  --secondary-foreground: oklch(0.3 0.07 152);
+  --muted: oklch(0.97 0.012 150);
+  --muted-foreground: oklch(0.5 0.025 155);
+  --accent: oklch(0.93 0.035 150);
+  --accent-foreground: oklch(0.32 0.09 152);
+  --brand: oklch(0.52 0.14 149);
+  --brand-foreground: oklch(0.99 0 0);
+  --brand-soft: oklch(0.95 0.03 150);
+  --destructive: oklch(0.56 0.2 27);
+  --destructive-foreground: oklch(0.99 0 0);
+  --warning: oklch(0.72 0.14 75);
+  --border: oklch(0.915 0.02 150);
+  --input: oklch(0.86 0.03 150);
+  --ring: oklch(0.48 0.12 150);
+  --chart-1: oklch(0.48 0.12 150);
+  --chart-2: oklch(0.6 0.1 200);
+  --chart-3: oklch(0.72 0.14 75);
+  --chart-4: oklch(0.56 0.2 27);
+  --chart-5: oklch(0.4 0.02 155);
+  --sidebar: oklch(0.985 0.008 150);
+  --sidebar-foreground: oklch(0.2 0.012 155);
+  --sidebar-primary: oklch(0.5 0.13 150);
+  --sidebar-primary-foreground: oklch(0.99 0 0);
+  --sidebar-accent: oklch(0.965 0.018 150);
+  --sidebar-accent-foreground: oklch(0.2 0.012 155);
+  --sidebar-border: oklch(0.915 0.02 150);
+  --sidebar-ring: oklch(0.48 0.12 150);
+
+  /* Google sign-in button (Google brand guidelines, light theme) */
+  --google-bg: #ffffff;
+  --google-border: #747775;
+  --google-text: #1f1f1f;
+
+  --gradient-ink: linear-gradient(150deg, oklch(0.58 0.15 149) 0%, oklch(0.45 0.12 151) 55%, oklch(0.36 0.09 153) 100%);
+  --gradient-paper: radial-gradient(120% 80% at 0% 0%, oklch(0.95 0.03 150) 0%, transparent 55%),
+    radial-gradient(90% 70% at 100% 100%, oklch(0.97 0.025 150) 0%, transparent 60%);
+  --shadow-ink: 0 1px 0 oklch(1 0 0 / 0.18) inset, 0 8px 20px -8px oklch(0.4 0.12 150 / 0.55);
+  --shadow-card: 0 1px 2px oklch(0.2 0.01 155 / 0.06), 0 12px 32px -16px oklch(0.2 0.01 155 / 0.18);
+  --shadow-sheet: 0 2px 4px oklch(0.2 0.01 155 / 0.06), 0 24px 48px -24px oklch(0.2 0.01 155 / 0.3);
+}
+
+@layer base {
+  * {
+    border-color: var(--color-border);
+  }
+
+  body {
+    background-color: var(--color-background);
+    color: var(--color-foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+@utility bg-ink {
+  background-image: var(--gradient-ink);
+}
+@utility bg-paper {
+  background-image: var(--gradient-paper);
+}
+@utility font-display {
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: -0.01em;
+}
+@utility ruled {
+  background-image: repeating-linear-gradient(
+    180deg,
+    transparent 0 11px,
+    var(--border) 11px 12px
+  );
+}

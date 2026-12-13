@@ -1,0 +1,11 @@
+# Roadmap
+- [x] Welcome screen (Guest Access / User Login)
+- [x] Google + email sign-in, remembered login
+- [x] Tool embedded unchanged; save/open/rename/delete files for signed-in users
+- [x] Dashboard, My Files, Activity, My Profile
+- [x] Owner-only /admin (username + password, no registration)
+- [x] Save only filled-in details (not pages); max 10 files per account
+- [x] Name "Transfer Set", white & green theme
+- [x] Home page texts editable from Admin
+- [x] Fancier print window (same settings)
+- [x] Deploy zip in Files
