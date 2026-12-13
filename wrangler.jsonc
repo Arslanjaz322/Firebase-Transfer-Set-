@@ -12,8 +12,8 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "transfer-set-db",
-      "database_id": "PASTE-YOUR-D1-DATABASE-ID-HERE"
+      "database_name": "new-transfer",
+      "database_id": "cb66f978-97ce-4702-ae01-b74c78dbbd7a"
     }
   ],
   "observability": { "enabled": true }
