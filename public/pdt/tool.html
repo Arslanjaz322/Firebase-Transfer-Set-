@@ -246,7 +246,7 @@ function mkParties(){GR.length=1;PARTY.length=0;XT.length=0;Object.keys(PRE).for
  PBASE.map(x=>({p:x[0],t:x[1],need:x[2],pre:x[3],chk:x[4]||x[1],est:x[0]==='dealer'?3:x[0]==='auth'?3:0}))
   .concat(PDEFS.map(([k,t,e,r])=>({p:k,t:t,need:k,pre:t.replace(/ Details$/,''),chk:t,est:(e?1:0)|(r?2:0)}))).forEach(o=>{
   PARTY.push(o.p);PRE[o.p]=o.pre;
-  const f=[[o.p+'_name','Name'],[o.p+'_rel','Relation',RELOPT],[o.p+'_relname','Relation Name'],[o.p+'_cnic','CNIC'],[o.p+'_res','Residence']];
+  const f=[[o.p+'_name','Name'],[o.p+'_rel','Relation',RELOPT],[o.p+'_relname','Relation Name'],[o.p+'_cnic','CNIC']];if(o.p==='auth')f.push(['auth_suboffice','Sub Office Station']);f.push([o.p+'_res','Residence']);
   if(o.est&1)f.push([o.p+'_estate','Estate Name']);if(o.est&2)f.push([o.p+'_reg','REG No']);
   GR.push([o.t,f,o.need||undefined]);if(o.need)XT.push([o.need,o.chk]);
   L[o.p+'_rel']='Relation';L[o.p+'_relname']='Relation Name';L[o.p+'_t']='Title'})}
