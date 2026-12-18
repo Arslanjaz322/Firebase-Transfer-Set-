@@ -538,7 +538,7 @@ document.addEventListener('paste',e=>{
 
 /* upload (per page) */
 $('#file').onchange=e=>{handle(e.target.files[0],target||$$('.page')[0]);e.target.value=''};
-let pdfReady;function pdfInit(){return pdfReady||(pdfReady=(async()=>{const u='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';try{const t=await(await fetch(u)).text();pdfjsLib.GlobalWorkerOptions.workerSrc=URL.createObjectURL(new Blob([t],{type:'text/javascript'}))}catch(e){pdfjsLib.GlobalWorkerOptions.workerSrc=u}})())}
+let pdfReady;function pdfInit(){return pdfReady||(pdfReady=Promise.resolve().then(()=>{if(!window.pdfjsLib||typeof pdfjsLib.getDocument!=='function')throw new Error('The PDF reader could not load. Refresh the page and try again.');pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'}))}
 function applyRs(p){const m=p.querySelector('.zone canvas,.zone img'),r=p._rs||{w:100,h:100,x:0,y:0},st={width:r.w+'%',height:r.h+'%',left:r.x+'%',top:r.y+'%'};
  if(m)Object.assign(m.style,st);const sb=p.querySelector('.sb');if(sb)Object.assign(sb.style,st);
  p.querySelectorAll('.rsp [data-r]').forEach(i=>i.value=r[i.dataset.r])}
@@ -550,20 +550,33 @@ function setZone(p,node,txt){
 async function handle(f,p){
  if(!f||!p)return;
  try{
-  if(f.type==='application/pdf'){
+  const isPdf=f.type==='application/pdf'||/\.pdf$/i.test(f.name||'');
+  const isImage=/^image\/(jpeg|png)$/.test(f.type)||/\.(jpe?g|png)$/i.test(f.name||'');
+  if(isPdf){
    toast('Loading PDF…');
    await pdfInit();
-   const pdf=await pdfjsLib.getDocument({data:await f.arrayBuffer()}).promise;
+   // Parse on the main thread: avoids blank pages caused by blocked/mismatched CDN workers.
+   const bytes=new Uint8Array(await f.arrayBuffer());
+   const pdf=await pdfjsLib.getDocument({data:bytes,disableWorker:true,isEvalSupported:false,useSystemFonts:true}).promise;
    for(let n=1;n<=pdf.numPages;n++){
-    const pg=await pdf.getPage(n),vp=pg.getViewport({scale:2}),c=document.createElement('canvas');
-    c.width=vp.width;c.height=vp.height;await pg.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;
-    let r=null;try{r=await pdfPage(pg)}catch(e){console.error(e)}
+    const pg=await pdf.getPage(n),vp=pg.getViewport({scale:1.75}),c=document.createElement('canvas');
+    c.width=Math.max(1,Math.ceil(vp.width));c.height=Math.max(1,Math.ceil(vp.height));
+    const ctx=c.getContext('2d',{alpha:false});if(!ctx)throw new Error('Your browser could not create the PDF preview.');
+    ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);
+    await pg.render({canvasContext:ctx,viewport:vp,background:'rgb(255,255,255)'}).promise;
+    let r=null;try{r=await pdfPage(pg)}catch(e){console.warn('PDF text extraction skipped:',e)}
+    // Use a decoded image for display instead of leaving a canvas in the page layer.
+    const img=new Image();img.alt='Uploaded PDF page '+n;img.decoding='async';img.src=c.toDataURL('image/jpeg',.94);
+    if(img.decode)await img.decode();
+    c.width=1;c.height=1;
     if(n>1)p=(p.nextElementSibling&&p.nextElementSibling.classList.contains('page'))?p.nextElementSibling:mk(p);
-    setZone(p,c,r&&r.text.trim()?r:null);
+    setZone(p,img,r&&r.text&&r.text.trim()?r:null);
    }
-   toast('PDF placed. Use "Insert PDF text" on a page to edit its text.');
-  }else if(/^image\/(jpeg|png)$/.test(f.type)){
-   const img=new Image();img.src=URL.createObjectURL(f);await img.decode();setZone(p,img);toast('Image placed.');
+   toast('PDF displayed. Use “Insert PDF text” on a page to edit its text.');
+  }else if(isImage){
+   const url=URL.createObjectURL(f),img=new Image();img.alt='Uploaded document image';img.decoding='async';img.src=url;
+   try{await img.decode()}finally{URL.revokeObjectURL(url)}
+   setZone(p,img);toast('Image placed.');
   }else return toast('Only PDF, JPG and PNG are allowed.');
  }catch(err){console.error(err);toast('Could not open file: '+(err&&err.message||err))}
 }
@@ -1263,7 +1276,7 @@ $('#aup').onclick=()=>{rpI=-1;$('#af').click()};
 $('#aadd').onclick=()=>openEd(-1);
 $('#ars').onclick=async()=>{if(await askC('Restore ALL pages to the original templates?\n\nThis only adds to your pending changes - click "Save All Changes" to apply it. To reset just some pages use "Reset Selected Pages".')){{const old=new Map(LIST.filter(e=>e.tid!=null).map(e=>[e.tid,e.cats||[]]));LIST=builtin().map(e=>({...e,cats:old.get(e.tid)||[]}))}saveList();renderL()}};
 async function extract(f){
- if(f.type==='application/pdf'){await pdfInit();const pdf=await pdfjsLib.getDocument({data:await f.arrayBuffer()}).promise,out=[];
+ if(f.type==='application/pdf'){await pdfInit();const pdf=await pdfjsLib.getDocument({data:new Uint8Array(await f.arrayBuffer()),disableWorker:true,isEvalSupported:false,useSystemFonts:true}).promise,out=[];
   for(let n=1;n<=pdf.numPages;n++){const pg=await pdf.getPage(n);let r=null;try{r=await pdfPage(pg)}catch(x){console.error(x)}
    if(r&&r.text.trim())out.push({title:'',html:toHTML(r.text),meta:r.meta});
    else{const vp=pg.getViewport({scale:1.5}),c=document.createElement('canvas');c.width=vp.width;c.height=vp.height;await pg.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;out.push({title:'Scanned page '+n,html:'<p><br></p>',meta:{},img:c.toDataURL('image/jpeg',.7)})}}
