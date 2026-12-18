@@ -465,8 +465,8 @@ function mkSpan(f,txt){let n=document.createTextNode(txt);const w=t=>{const e=do
 function cleanHTML(html){
  const doc=new DOMParser().parseFromString(html,'text/html'),out=[];let cur=null,cbp={},hadBlock=false;
  // Preserve real Word/Excel tables instead of flattening their cells into paragraphs.
- const safeTable=(source)=>{const allowed=/^(TABLE|TBODY|THEAD|TFOOT|TR|TD|TH|P|DIV|SPAN|B|STRONG|I|EM|U|S|SUB|SUP|BR|FONT|UL|OL|LI)$/;const t=source.cloneNode(true);t.querySelectorAll('*').forEach(el=>{if(!allowed.test(el.tagName)){el.replaceWith(...el.childNodes);return} [...el.attributes].forEach(a=>{const k=a.name.toLowerCase();if(k.startsWith('on')||k==='contenteditable'||k==='class'||k==='id'||k==='src'||k==='href')el.removeAttribute(a.name);else if(k==='style'){const keep=[];for(const prop of ['border','border-top','border-right','border-bottom','border-left','border-collapse','width','min-width','max-width','height','min-height','padding','padding-left','padding-right','padding-top','padding-bottom','text-align','vertical-align','background-color','color','font-size','font-weight','font-style','text-decoration','font-family']){const v=el.style.getPropertyValue(prop);if(v)keep.push(prop+':'+v)}el.setAttribute('style',keep.join(';'))}else if(!/^(colspan|rowspan|width|height|align|valign|border|cellpadding|cellspacing|bgcolor)$/.test(k))el.removeAttribute(a.name)})});
- t.querySelectorAll('td,th').forEach(c=>{c.style.border=c.style.border||'1px solid #555';c.style.padding=c.style.padding||'5px 7px';c.style.verticalAlign=c.style.verticalAlign||'top'});t.setAttribute('data-pdt-table','1');t.style.borderCollapse='collapse';t.style.maxWidth='100%';return t};
+ const safeTable=(source)=>{const allowed=/^(TABLE|TBODY|THEAD|TFOOT|TR|TD|TH|P|DIV|SPAN|B|STRONG|I|EM|U|S|SUB|SUP|BR|FONT|UL|OL|LI)$/;const t=source.cloneNode(true);t.querySelectorAll('*').forEach(el=>{if(!allowed.test(el.tagName)){el.replaceWith(...el.childNodes);return} [...el.attributes].forEach(a=>{const k=a.name.toLowerCase();if(k.startsWith('on')||k==='contenteditable'||k==='class'||k==='id'||k==='src'||k==='href')el.removeAttribute(a.name);else if(k==='style'){const keep=[];for(const prop of ['border','border-top','border-right','border-bottom','border-left','border-collapse','width','min-width','max-width','height','min-height','padding','padding-left','padding-right','padding-top','padding-bottom','text-align','vertical-align','background-color','color','font-size','font-weight','font-style','text-decoration','font-family']){const v=el.style.getPropertyValue(prop);if(v)keep.push(prop+':'+v)}el.setAttribute('style',keep.join(';'))}else if(!/^(colspan|rowspan|width|height|align|valign|border|cellpadding|cellspacing|bgcolor|data-pdt-layout)$/.test(k))el.removeAttribute(a.name)})});
+ t.querySelectorAll('td,th').forEach(c=>{c.style.border=c.style.border||'1px solid #555';c.style.padding=c.style.padding||'5px 7px';c.style.verticalAlign=c.style.verticalAlign||'top'});if(!source.hasAttribute('data-pdt-layout'))t.setAttribute('data-pdt-table','1');t.style.borderCollapse='collapse';t.style.maxWidth='100%';return t};
  const BL=/^(P|DIV|H[1-6]|LI|TR|BLOCKQUOTE|PRE|UL|OL|TABLE|TBODY|THEAD|TFOOT|SECTION|ARTICLE|CENTER|HEADER|FOOTER)$/,SKIP=/^(SCRIPT|STYLE|HEAD|META|LINK|TITLE|XML|NOSCRIPT|IMG|SVG)$/,NB='p,div,h1,h2,h3,h4,h5,h6,li,tr,table,ul,ol,pre,blockquote';
  const newP=()=>{const p=document.createElement('p');p.style.textAlign=cbp.al||'left';if(cbp.ml)p.style.marginLeft=cbp.ml;if(cbp.ti)p.style.textIndent=cbp.ti;out.push(p);cur=p;return p};
  const walk=(n,f,bp)=>{
@@ -701,10 +701,33 @@ function insertEditorTable(ctx,rows,cols,cellData){
   if(ctx==='a'){asel=q.cloneRange();fitChk()}else{sel=q.cloneRange();reflow();scheduleSave()}toast(rows+' × '+cols+' table inserted');
  }catch(err){console.error(err);toast('Could not insert table here')}closeTableMenu();
 }
+function insertSideBySideTables(ctx){
+ let range=null;
+ if(ctx==='a'){if(asel){const ss=getSelection();ss.removeAllRanges();ss.addRange(asel);range=ss.getRangeAt(0).cloneRange()}}
+ else{restore();const ss=getSelection();if(ss.rangeCount)range=ss.getRangeAt(0).cloneRange()}
+ if(!range)return toast('Click inside a document page first');
+ const anchor=el(range.commonAncestorContainer),root=ctx==='a'?$('#ea'):(anchor&&anchor.closest&&anchor.closest('.body,.hz'));
+ if(!root||!root.contains(anchor))return toast('Click inside a document page first');
+ const layout=document.createElement('table');layout.setAttribute('data-pdt-layout','seller-buyer');layout.setAttribute('role','presentation');
+ layout.style.cssText='width:100%;table-layout:fixed;border-collapse:collapse;border:0;margin:8pt 0;font-size:inherit;';
+ const tr=layout.insertRow();
+ ['SELLER','BUYER'].forEach((heading,index)=>{
+  const outer=tr.insertCell();outer.style.cssText='width:50%;border:0;padding:0 12px 0 0;vertical-align:top;';
+  if(index===1)outer.style.padding='0 0 0 12px';
+  const h=document.createElement('p');h.style.cssText='margin:0 0 6pt;font-weight:bold;text-decoration:underline;';h.textContent=heading;outer.append(h);
+  const sig=document.createElement('p');sig.style.cssText='margin:0 0 8pt;font-size:10pt;';sig.innerHTML='<b>Signature:</b> __________________________';outer.append(sig);
+  const table=document.createElement('table');table.setAttribute('data-pdt-table','1');table.style.cssText='width:100%;border-collapse:collapse;table-layout:fixed;margin:0;font-size:inherit;';
+  [['Name',''],['S/O',''],['CNIC#','']].forEach(row=>{const rr=table.insertRow();row.forEach((value,ci)=>{const cell=rr.insertCell();cell.style.cssText='border:1px solid #555;padding:4px 6px;vertical-align:middle;min-width:24px;';cell.style.width=ci===0?'27%':'73%';cell.innerHTML=value?'<b>'+value+'</b>':'<br>';if(ci===0)cell.innerHTML='<b>'+value+'</b>'})});
+  outer.append(table);
+ });
+ try{range.deleteContents();range.insertNode(layout);const cell=layout.rows[0].cells[0].querySelector('table td:last-child');const q=document.createRange();q.selectNodeContents(cell);q.collapse(true);const ss=getSelection();ss.removeAllRanges();ss.addRange(q);
+  if(ctx==='a'){asel=q.cloneRange();fitChk()}else{sel=q.cloneRange();reflow();scheduleSave()}toast('Separate Seller and Buyer tables inserted side by side');
+ }catch(err){console.error(err);toast('Could not insert Seller / Buyer tables here')}closeTableMenu();
+}
 function openTableMenu(btn,ctx){
  if(tableMenuNode&&tableMenuButton===btn){closeTableMenu();return}closeTableMenu();tableMenuButton=btn;
  const menu=document.createElement('div');tableMenuNode=menu;menu.className='pdt-table-menu no-print';
- menu.innerHTML='<div class="ptm-title">Insert Table</div><div class="ptm-grid" role="grid" aria-label="Choose table size"></div><div class="ptm-size">Select table size</div><div class="ptm-sep"></div><button type="button" data-ptm="dialog">▦　Insert Table...</button><button type="button" data-ptm="draw">✎　Draw Table</button><button type="button" data-ptm="convert">⇥　Convert Text to Table...</button><button type="button" data-ptm="excel">▣　Excel Spreadsheet</button><button type="button" data-ptm="quick">▤　Quick Tables　›</button>';
+ menu.innerHTML='<div class="ptm-title">Insert Table</div><div class="ptm-grid" role="grid" aria-label="Choose table size"></div><div class="ptm-size">Select table size</div><div class="ptm-sep"></div><button type="button" data-ptm="dialog">▦　Insert Table...</button><button type="button" data-ptm="draw">✎　Draw Table</button><button type="button" data-ptm="convert">⇥　Convert Text to Table...</button><button type="button" data-ptm="excel">▣　Excel Spreadsheet</button><button type="button" data-ptm="quick">▤　Quick Tables　›</button><button type="button" data-ptm="sellerbuyer">▥　Seller + Buyer (2 separate tables)</button>';
  document.body.append(menu);const rect=btn.getBoundingClientRect();menu.style.left=Math.max(6,Math.min(rect.left,innerWidth-250))+'px';menu.style.top=Math.min(innerHeight-300,rect.bottom+4)+'px';
  const grid=menu.querySelector('.ptm-grid');
  for(let r=1;r<=8;r++)for(let c=1;c<=10;c++){const cell=document.createElement('button');cell.type='button';cell.className='ptm-cell';cell.dataset.r=r;cell.dataset.c=c;cell.title=r+' × '+c;cell.setAttribute('aria-label',r+' rows by '+c+' columns');grid.append(cell)}
@@ -712,11 +735,11 @@ function openTableMenu(btn,ctx){
  grid.addEventListener('click',e=>{const b=e.target.closest('.ptm-cell');if(b)insertEditorTable(ctx,+b.dataset.r,+b.dataset.c)});
  menu.addEventListener('click',e=>{const b=e.target.closest('button[data-ptm]');if(!b)return;const action=b.dataset.ptm;
   if(action==='dialog'||action==='draw'){const rr=prompt('Number of rows (1–50):','3');if(rr===null)return;const cc=prompt('Number of columns (1–20):','3');if(cc===null)return;insertEditorTable(ctx,Math.max(1,Math.min(50,parseInt(rr,10)||3)),Math.max(1,Math.min(20,parseInt(cc,10)||3)))}
-  else if(action==='quick')insertEditorTable(ctx,3,3);else if(action==='excel')insertEditorTable(ctx,5,4);
+  else if(action==='sellerbuyer')insertSideBySideTables(ctx);else if(action==='quick')insertEditorTable(ctx,3,3);else if(action==='excel')insertEditorTable(ctx,5,4);
   else if(action==='convert'){const ss=getSelection(),txt=ss.toString();if(!txt.trim())return toast('Select tab-separated text first');const lines=txt.trim().split(/\r?\n/).map(x=>x.split('\t'));insertEditorTable(ctx,lines.length,Math.max(...lines.map(x=>x.length)),lines)}
  });
 }
-(function(){const st=document.createElement('style');st.textContent='.pdt-table-menu{position:fixed;z-index:99999;width:194px;padding:7px;background:#fff;color:#222;border:1px solid #c7c7c7;box-shadow:0 3px 12px #0003;font:12px Arial,sans-serif}.ptm-title{font-weight:600;color:#555;padding:2px 3px 7px}.ptm-grid{display:grid;grid-template-columns:repeat(10,16px);gap:3px;padding:0 2px 5px}.ptm-cell{width:16px;height:16px;padding:0;border:1px solid #888;background:#c9c9c9;border-radius:0;cursor:pointer}.ptm-cell.on{background:#e8f2ff;border:1px solid #2878c8}.ptm-size{height:18px;padding:2px 3px;color:#555}.ptm-sep{border-top:1px solid #ddd;margin:4px -7px}.pdt-table-menu>button{display:block;width:100%;text-align:left;border:0;background:#fff;padding:6px 5px;color:#245b91;cursor:pointer;font:12px Arial,sans-serif}.pdt-table-menu>button:hover{background:#eaf2fb}.body table[data-pdt-table],.hz table[data-pdt-table],.aed table[data-pdt-table]{border-collapse:collapse;max-width:100%}.body table[data-pdt-table] td,.hz table[data-pdt-table] td,.aed table[data-pdt-table] td{border:1px solid #555;padding:5px 7px;min-width:24px;vertical-align:top}.body table[data-pdt-table],.hz table[data-pdt-table],.aed table[data-pdt-table]{table-layout:fixed;max-width:100%}.body table[data-pdt-table] td,.hz table[data-pdt-table] td,.aed table[data-pdt-table] td{box-sizing:border-box}.pdt-table-resizing,.pdt-table-resizing *{user-select:none!important;cursor:col-resize!important}';document.head.append(st);document.addEventListener('mousedown',e=>{if(tableMenuNode&&!tableMenuNode.contains(e.target)&&e.target!==tableMenuButton)closeTableMenu()});window.addEventListener('resize',closeTableMenu)})();
+(function(){const st=document.createElement('style');st.textContent='.pdt-table-menu{position:fixed;z-index:99999;width:194px;padding:7px;background:#fff;color:#222;border:1px solid #c7c7c7;box-shadow:0 3px 12px #0003;font:12px Arial,sans-serif}.ptm-title{font-weight:600;color:#555;padding:2px 3px 7px}.ptm-grid{display:grid;grid-template-columns:repeat(10,16px);gap:3px;padding:0 2px 5px}.ptm-cell{width:16px;height:16px;padding:0;border:1px solid #888;background:#c9c9c9;border-radius:0;cursor:pointer}.ptm-cell.on{background:#e8f2ff;border:1px solid #2878c8}.ptm-size{height:18px;padding:2px 3px;color:#555}.ptm-sep{border-top:1px solid #ddd;margin:4px -7px}.pdt-table-menu>button{display:block;width:100%;text-align:left;border:0;background:#fff;padding:6px 5px;color:#245b91;cursor:pointer;font:12px Arial,sans-serif}.pdt-table-menu>button:hover{background:#eaf2fb}.body table[data-pdt-table],.hz table[data-pdt-table],.aed table[data-pdt-table]{border-collapse:collapse;max-width:100%}.body table[data-pdt-table] td,.hz table[data-pdt-table] td,.aed table[data-pdt-table] td{border:1px solid #555;padding:5px 7px;min-width:24px;vertical-align:top}.body table[data-pdt-table],.hz table[data-pdt-table],.aed table[data-pdt-table]{table-layout:fixed;max-width:100%}.body table[data-pdt-table] td,.hz table[data-pdt-table] td,.aed table[data-pdt-table] td{box-sizing:border-box}.body table[data-pdt-layout],.hz table[data-pdt-layout],.aed table[data-pdt-layout]{border:0!important;border-collapse:collapse!important;width:100%;table-layout:fixed}.body table[data-pdt-layout]>tbody>tr>td,.hz table[data-pdt-layout]>tbody>tr>td,.aed table[data-pdt-layout]>tbody>tr>td{border:0!important;padding:0 12px 0 0;vertical-align:top}.body table[data-pdt-layout] table[data-pdt-table],.hz table[data-pdt-layout] table[data-pdt-table],.aed table[data-pdt-layout] table[data-pdt-table]{width:100%;margin:0}.pdt-table-resizing,.pdt-table-resizing *{user-select:none!important;cursor:col-resize!important}';document.head.append(st);document.addEventListener('mousedown',e=>{if(tableMenuNode&&!tableMenuNode.contains(e.target)&&e.target!==tableMenuButton)closeTableMenu()});window.addEventListener('resize',closeTableMenu)})();
 
 
 /* Word-like table editing: reliable drag sizing, row/column commands and Word-table paste. */
@@ -743,7 +766,7 @@ function openTableMenu(btn,ctx){
  document.addEventListener('pointerdown',e=>{
   if(e.button!==0)return;
   const cell=e.target.closest&&e.target.closest('td,th'),t=cell&&cell.closest('table');
-  if(!cell||!t||!editorRoot(t))return;
+  if(!cell||!t||!t.hasAttribute('data-pdt-table')||!editorRoot(t))return;
   const r=cell.getBoundingClientRect(),dx=Math.abs(e.clientX-r.right),dy=Math.abs(e.clientY-r.bottom);
   if(dx>8&&dy>8)return;
   const cols=prepareTable(t),col=cell.cellIndex,row=cell.parentElement.rowIndex;
@@ -769,7 +792,7 @@ function openTableMenu(btn,ctx){
  document.addEventListener('pointerup',finishDrag);document.addEventListener('pointercancel',finishDrag);
  function close(){if(menu){menu.remove();menu=null}}
  document.addEventListener('contextmenu',e=>{
-  const cell=e.target.closest&&e.target.closest('td,th'),t=cell&&cell.closest('table');if(!t||!editorRoot(t))return;
+  const cell=e.target.closest&&e.target.closest('td,th'),t=cell&&cell.closest('table');if(!t||!t.hasAttribute('data-pdt-table')||!editorRoot(t))return;
   e.preventDefault();close();menu=document.createElement('div');menu.className='pdt-table-menu no-print';menu.style.left=Math.min(e.clientX,innerWidth-230)+'px';menu.style.top=Math.min(e.clientY,innerHeight-250)+'px';
   menu.innerHTML='<div class="ptm-title">Table options</div><button data-tact="row-before">Insert row above</button><button data-tact="row-after">Insert row below</button><button data-tact="col-before">Insert column left</button><button data-tact="col-after">Insert column right</button><button data-tact="del-row">Delete row</button><button data-tact="del-col">Delete column</button><button data-tact="del-table">Delete table</button>';
   document.body.append(menu);menu.addEventListener('click',ev=>{
