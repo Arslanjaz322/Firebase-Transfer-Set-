@@ -678,6 +678,40 @@ document.addEventListener('change',e=>{const i=e.target;if(!i||!i.classList||!i.
  const root=li.closest('.body,.hz,#ea');i.blur();if(root)pgAfter(root);else pgSync()});
 document.addEventListener('keyup',pgSync);document.addEventListener('mouseup',()=>setTimeout(pgSync,0));
 
+
+/* ===== Microsoft Word-style Insert Table menu ===== */
+let tableMenuNode=null,tableMenuButton=null;
+function closeTableMenu(){if(tableMenuNode)tableMenuNode.remove();tableMenuNode=null;tableMenuButton=null}
+function insertEditorTable(ctx,rows,cols,cellData){
+ let range=null;
+ if(ctx==='a'){if(asel){const ss=getSelection();ss.removeAllRanges();ss.addRange(asel);range=ss.getRangeAt(0).cloneRange()}}
+ else{restore();const ss=getSelection();if(ss.rangeCount)range=ss.getRangeAt(0).cloneRange()}
+ if(!range)return toast('Click inside a document page first');
+ const anchor=el(range.commonAncestorContainer),root=ctx==='a'?$('#ea'):(anchor&&anchor.closest&&anchor.closest('.body,.hz'));
+ if(!root||!root.contains(anchor))return toast('Click inside a document page first');
+ const table=document.createElement('table');table.setAttribute('data-pdt-table','1');table.style.cssText='border-collapse:collapse;width:100%;table-layout:fixed;margin:8pt 0;font-size:inherit;';
+ for(let r=0;r<rows;r++){const tr=table.insertRow();for(let c=0;c<cols;c++){const cell=tr.insertCell();cell.style.cssText='border:1px solid #555;padding:5px 7px;min-width:24px;vertical-align:top;min-height:22px;';cell.innerHTML=cellData&&cellData[r]&&cellData[r][c]!=null?String(cellData[r][c]).replace(/[&<>]/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[ch])):'<br>'}}
+ try{range.deleteContents();range.insertNode(table);const first=table.rows[0].cells[0],q=document.createRange();q.selectNodeContents(first);q.collapse(true);const ss=getSelection();ss.removeAllRanges();ss.addRange(q);
+  if(ctx==='a'){asel=q.cloneRange();fitChk()}else{sel=q.cloneRange();reflow();scheduleSave()}toast(rows+' × '+cols+' table inserted');
+ }catch(err){console.error(err);toast('Could not insert table here')}closeTableMenu();
+}
+function openTableMenu(btn,ctx){
+ if(tableMenuNode&&tableMenuButton===btn){closeTableMenu();return}closeTableMenu();tableMenuButton=btn;
+ const menu=document.createElement('div');tableMenuNode=menu;menu.className='pdt-table-menu no-print';
+ menu.innerHTML='<div class="ptm-title">Insert Table</div><div class="ptm-grid" role="grid" aria-label="Choose table size"></div><div class="ptm-size">Select table size</div><div class="ptm-sep"></div><button type="button" data-ptm="dialog">▦　Insert Table...</button><button type="button" data-ptm="draw">✎　Draw Table</button><button type="button" data-ptm="convert">⇥　Convert Text to Table...</button><button type="button" data-ptm="excel">▣　Excel Spreadsheet</button><button type="button" data-ptm="quick">▤　Quick Tables　›</button>';
+ document.body.append(menu);const rect=btn.getBoundingClientRect();menu.style.left=Math.max(6,Math.min(rect.left,innerWidth-250))+'px';menu.style.top=Math.min(innerHeight-300,rect.bottom+4)+'px';
+ const grid=menu.querySelector('.ptm-grid');
+ for(let r=1;r<=8;r++)for(let c=1;c<=10;c++){const cell=document.createElement('button');cell.type='button';cell.className='ptm-cell';cell.dataset.r=r;cell.dataset.c=c;cell.title=r+' × '+c;cell.setAttribute('aria-label',r+' rows by '+c+' columns');grid.append(cell)}
+ grid.addEventListener('mouseover',e=>{const b=e.target.closest('.ptm-cell');if(!b)return;const rr=+b.dataset.r,cc=+b.dataset.c;menu.querySelectorAll('.ptm-cell').forEach(x=>x.classList.toggle('on',+x.dataset.r<=rr&&+x.dataset.c<=cc));menu.querySelector('.ptm-size').textContent=cc+' × '+rr+' Table'});
+ grid.addEventListener('click',e=>{const b=e.target.closest('.ptm-cell');if(b)insertEditorTable(ctx,+b.dataset.r,+b.dataset.c)});
+ menu.addEventListener('click',e=>{const b=e.target.closest('button[data-ptm]');if(!b)return;const action=b.dataset.ptm;
+  if(action==='dialog'||action==='draw'){const rr=prompt('Number of rows (1–50):','3');if(rr===null)return;const cc=prompt('Number of columns (1–20):','3');if(cc===null)return;insertEditorTable(ctx,Math.max(1,Math.min(50,parseInt(rr,10)||3)),Math.max(1,Math.min(20,parseInt(cc,10)||3)))}
+  else if(action==='quick')insertEditorTable(ctx,3,3);else if(action==='excel')insertEditorTable(ctx,5,4);
+  else if(action==='convert'){const ss=getSelection(),txt=ss.toString();if(!txt.trim())return toast('Select tab-separated text first');const lines=txt.trim().split(/\r?\n/).map(x=>x.split('\t'));insertEditorTable(ctx,lines.length,Math.max(...lines.map(x=>x.length)),lines)}
+ });
+}
+(function(){const st=document.createElement('style');st.textContent='.pdt-table-menu{position:fixed;z-index:99999;width:194px;padding:7px;background:#fff;color:#222;border:1px solid #c7c7c7;box-shadow:0 3px 12px #0003;font:12px Arial,sans-serif}.ptm-title{font-weight:600;color:#555;padding:2px 3px 7px}.ptm-grid{display:grid;grid-template-columns:repeat(10,16px);gap:3px;padding:0 2px 5px}.ptm-cell{width:16px;height:16px;padding:0;border:1px solid #888;background:#c9c9c9;border-radius:0;cursor:pointer}.ptm-cell.on{background:#e8f2ff;border:1px solid #2878c8}.ptm-size{height:18px;padding:2px 3px;color:#555}.ptm-sep{border-top:1px solid #ddd;margin:4px -7px}.pdt-table-menu>button{display:block;width:100%;text-align:left;border:0;background:#fff;padding:6px 5px;color:#245b91;cursor:pointer;font:12px Arial,sans-serif}.pdt-table-menu>button:hover{background:#eaf2fb}.body table[data-pdt-table],.hz table[data-pdt-table],.aed table[data-pdt-table]{border-collapse:collapse;max-width:100%}.body table[data-pdt-table] td,.hz table[data-pdt-table] td,.aed table[data-pdt-table] td{border:1px solid #555;padding:5px 7px;min-width:24px;vertical-align:top}';document.head.append(st);document.addEventListener('mousedown',e=>{if(tableMenuNode&&!tableMenuNode.contains(e.target)&&e.target!==tableMenuButton)closeTableMenu()});window.addEventListener('resize',closeTableMenu)})();
+
 /* toolbar */
 const tb=$('#tb');let sel=null;
 tb.innerHTML=`<select id="ff"><option>Calibri</option></select>
@@ -686,7 +720,7 @@ tb.innerHTML=`<select id="ff"><option>Calibri</option></select>
 <button data-n="grow" title="Bigger text (Ctrl+])">A&#8314;</button><button data-n="shrink" title="Smaller text (Ctrl+[)">A&#8315;</button><button data-n="uniform" title="Apply the selected font to all pages for consistent formatting">&#9638; Same style all pages</button><span class="sep"></span><button data-c="bold" title="Bold (Ctrl+B)"><b>B</b></button><button data-c="italic" title="Italic (Ctrl+I)"><i>I</i></button><button data-c="underline" title="Underline (Ctrl+U)"><u>U</u></button><button data-c="strikeThrough" title="Strikethrough"><s>S</s></button>
 <input type="color" id="hc" value="#ffff00" title="Highlight colour"><input type="color" id="tc" value="#000000" title="Text colour">
 <span class="sep"></span>
-${paraGroup('m')}<button data-c="outdent" title="Decrease indent">&#8676;</button><button data-c="indent" title="Increase indent">&#8677;</button>
+${paraGroup('m')}<button data-n="table" title="Insert Table">▦ Table</button><button data-c="outdent" title="Decrease indent">&#8676;</button><button data-c="indent" title="Increase indent">&#8677;</button>
 <select id="psp" title="Paragraph spacing (after)"><option value="">Para spacing</option><option>0</option><option>6</option><option>12</option><option>18</option><option>24</option></select>
 <button data-n="pbreak" title="Insert page break">&#8681; Page break</button>
 <span class="sep"></span><button data-c="undo" title="Undo (Ctrl+Z)">&#8630;</button><button data-c="redo" title="Redo (Ctrl+Y)">&#8631;</button>
@@ -700,7 +734,7 @@ function setFont(v){const s=getSelection();if(!s.rangeCount)return;const x=el(s.
 function showFont(sid,n){const e=$(sid);if(!e)return;const x=el(n);if(!x||!x.closest)return;const f=getComputedStyle(x).fontFamily.split(',')[0].replace(/['"]/g,'').trim().toLowerCase();const o=[...e.options].find(o=>o.value.split(',')[0].trim().toLowerCase()===f);if(o)e.value=o.value}
 document.addEventListener('selectionchange',()=>{const s=getSelection();if(!s.rangeCount)return;const n=s.anchorNode,x=el(n);if(!x||!x.closest)return;if(x.closest('.body,.hz')){showFont('#ff',n);showFont('#fff',n)}else if(x.closest('#ea'))showFont('#eff',n)});
 tb.addEventListener('mousedown',e=>{if(!/SELECT|INPUT/.test(e.target.tagName))e.preventDefault()});
-tb.onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.c)ex(b.dataset.c);else if(b.dataset.n)({newDoc,openFr,print:doPrint,saveDoc:()=>saveDoc(),pbreak:pageBreak,grow:()=>stepSize(1),shrink:()=>stepSize(-1),uniform:uniformStyle})[b.dataset.n]()};
+tb.onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.c)ex(b.dataset.c);else if(b.dataset.n==='table')openTableMenu(b,'m');else if(b.dataset.n)({newDoc,openFr,print:doPrint,saveDoc:()=>saveDoc(),pbreak:pageBreak,grow:()=>stepSize(1),shrink:()=>stepSize(-1),uniform:uniformStyle})[b.dataset.n]()};
 $('#ff').innerHTML=FOPT;$('#ls').innerHTML=LSOPT;$('#fff').innerHTML=FOPT;$('#fls').innerHTML=LSOPT;$('#ff').onchange=e=>ex('fontName',e.target.value);
 $('#fs').onchange=e=>{ex('fontSize',7);$$('font[size="7"]').forEach(f=>{f.removeAttribute('size');f.style.fontSize=e.target.value+'pt'});reflow()};
 $('#hc').oninput=e=>ex('hiliteColor',e.target.value);
@@ -1226,7 +1260,7 @@ document.body.insertAdjacentHTML('beforeend',`<div id="lg" class="modal adx no-p
 <div class="ed-meta" id="emg"><div class="f" style="display:flex;flex-direction:column;gap:5px;color:var(--mu);font-size:12.5px">Left margin (in)<span class="stp"><button data-m="l-" aria-label="Decrease left margin">&minus;</button><input id="eml" type="number" step=".1" min="0" max="3"><button data-m="l+" aria-label="Increase left margin">+</button></span></div>
 <div class="f" style="display:flex;flex-direction:column;gap:5px;color:var(--mu);font-size:12.5px">Right margin (in)<span class="stp"><button data-m="r-" aria-label="Decrease right margin">&minus;</button><input id="emr" type="number" step=".1" min="0" max="3"><button data-m="r+" aria-label="Increase right margin">+</button></span></div><div class="f" style="display:flex;flex-direction:column;gap:5px;color:var(--mu);font-size:12.5px">Top margin (in)<span class="stp"><button data-m="t-" aria-label="Decrease top margin">&minus;</button><input id="etm" type="number" step=".25" min="0" max="9"><button data-m="t+" aria-label="Increase top margin">+</button></span></div><div class="f" style="display:flex;flex-direction:column;gap:5px;color:var(--mu);font-size:12.5px">Paper size<span class="stp"><select id="esz" aria-label="Paper size of this page"></select><span id="eszc" hidden><input id="eszw" type="number" step=".01" min="2" max="30" aria-label="Width in inches"> x <input id="eszh" type="number" step=".01" min="2" max="40" aria-label="Height in inches"> in</span></span></div><button id="emd">Default margins</button></div>
 <div class="lockn">${IC.lock}<span>The top space of every page is locked and reserved (4 inches by default). Page text always starts below it - change it with Top margin above.</span></div>
-<div id="etb" class="tbr"><select id="eff" title="Font">${FOPT}</select><select id="efs" title="Font size">${SOPT}</select><button class="ib" data-c="bold" title="Bold"><b>B</b></button><button class="ib" data-c="italic" title="Italic"><i>I</i></button><button class="ib" data-c="underline" title="Underline"><u>U</u></button><span class="sep2"></span>${paraGroup('a')}<span class="sep2"></span><button class="ib" data-c="undo" title="Undo">${IC.undo}</button><button class="ib" data-c="redo" title="Redo">${IC.redo}</button></div><div id="elr" class="lpan"><div><b>Link selected text to a detail</b> <span class="mu">- select text in the page below, then click a field</span></div>${FOP}</div>
+<div id="etb" class="tbr"><select id="eff" title="Font">${FOPT}</select><select id="efs" title="Font size">${SOPT}</select><button class="ib" data-c="bold" title="Bold"><b>B</b></button><button class="ib" data-c="italic" title="Italic"><i>I</i></button><button class="ib" data-c="underline" title="Underline"><u>U</u></button><button class="ib" data-n="table" title="Insert Table">▦</button><span class="sep2"></span>${paraGroup('a')}<span class="sep2"></span><button class="ib" data-c="undo" title="Undo">${IC.undo}</button><button class="ib" data-c="redo" title="Redo">${IC.redo}</button></div><div id="elr" class="lpan"><div><b>Link selected text to a detail</b> <span class="mu">- select text in the page below, then click a field</span></div>${FOP}</div>
 <div id="efit" class="pill" role="status"></div><div id="epg"><div id="epage" class="epage"><div id="elp" class="elp" contenteditable="false">Locked top space (<span id="elpv"></span> in)</div><div id="ea" class="aed" contenteditable="true" spellcheck="false"></div></div></div></div><div class="ed-ft"><button id="ecx">Cancel</button><button class="pri" id="esv">Save page</button></div></div></div>`);
 $('#admBtn').onclick=()=>{$('#lu').value='';$('#lp').value='';$('#lm').textContent='';$('#lg').style.display='flex';$('#lu').focus()};
 $('#lcx').onclick=()=>$('#lg').style.display='none';
@@ -1342,7 +1376,7 @@ $('#ea').addEventListener('paste',e=>{e.preventDefault();e.stopPropagation();con
  const s=getSelection();if(!s.rangeCount||!$('#ea').contains(s.anchorNode)){if(asel){s.removeAllRanges();s.addRange(asel)}else{const q=document.createRange();q.selectNodeContents($('#ea'));q.collapse(false);s.removeAllRanges();s.addRange(q)}}
  pasteNodes(ps,ps.length===1);fitChk()});
 $('#etb').addEventListener('mousedown',e=>{if(!/SELECT|INPUT/.test(e.target.tagName))e.preventDefault()});
-$('#etb').onclick=e=>{const b=e.target.closest('button');if(b&&b.dataset.c)document.execCommand(b.dataset.c)};
+$('#etb').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.n==='table')openTableMenu(b,'a');else if(b.dataset.c)document.execCommand(b.dataset.c)};
 document.addEventListener('selectionchange',()=>{const s=getSelection();if(s.rangeCount&&s.anchorNode&&$('#ea').contains(s.anchorNode))asel=s.getRangeAt(0).cloneRange()});
 function linkTo(k){if(!k)return;if(!asel)return toast('Click inside the text first');
  const s=getSelection();s.removeAllRanges();s.addRange(asel);const r=asel,t=r.toString(),f0=fmtOf(r.startContainer),tp=document.createElement('template');
