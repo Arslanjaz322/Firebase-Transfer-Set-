@@ -716,20 +716,93 @@ function openTableMenu(btn,ctx){
   else if(action==='convert'){const ss=getSelection(),txt=ss.toString();if(!txt.trim())return toast('Select tab-separated text first');const lines=txt.trim().split(/\r?\n/).map(x=>x.split('\t'));insertEditorTable(ctx,lines.length,Math.max(...lines.map(x=>x.length)),lines)}
  });
 }
-(function(){const st=document.createElement('style');st.textContent='.pdt-table-menu{position:fixed;z-index:99999;width:194px;padding:7px;background:#fff;color:#222;border:1px solid #c7c7c7;box-shadow:0 3px 12px #0003;font:12px Arial,sans-serif}.ptm-title{font-weight:600;color:#555;padding:2px 3px 7px}.ptm-grid{display:grid;grid-template-columns:repeat(10,16px);gap:3px;padding:0 2px 5px}.ptm-cell{width:16px;height:16px;padding:0;border:1px solid #888;background:#c9c9c9;border-radius:0;cursor:pointer}.ptm-cell.on{background:#e8f2ff;border:1px solid #2878c8}.ptm-size{height:18px;padding:2px 3px;color:#555}.ptm-sep{border-top:1px solid #ddd;margin:4px -7px}.pdt-table-menu>button{display:block;width:100%;text-align:left;border:0;background:#fff;padding:6px 5px;color:#245b91;cursor:pointer;font:12px Arial,sans-serif}.pdt-table-menu>button:hover{background:#eaf2fb}.body table[data-pdt-table],.hz table[data-pdt-table],.aed table[data-pdt-table]{border-collapse:collapse;max-width:100%}.body table[data-pdt-table] td,.hz table[data-pdt-table] td,.aed table[data-pdt-table] td{border:1px solid #555;padding:5px 7px;min-width:24px;vertical-align:top}';document.head.append(st);document.addEventListener('mousedown',e=>{if(tableMenuNode&&!tableMenuNode.contains(e.target)&&e.target!==tableMenuButton)closeTableMenu()});window.addEventListener('resize',closeTableMenu)})();
+(function(){const st=document.createElement('style');st.textContent='.pdt-table-menu{position:fixed;z-index:99999;width:194px;padding:7px;background:#fff;color:#222;border:1px solid #c7c7c7;box-shadow:0 3px 12px #0003;font:12px Arial,sans-serif}.ptm-title{font-weight:600;color:#555;padding:2px 3px 7px}.ptm-grid{display:grid;grid-template-columns:repeat(10,16px);gap:3px;padding:0 2px 5px}.ptm-cell{width:16px;height:16px;padding:0;border:1px solid #888;background:#c9c9c9;border-radius:0;cursor:pointer}.ptm-cell.on{background:#e8f2ff;border:1px solid #2878c8}.ptm-size{height:18px;padding:2px 3px;color:#555}.ptm-sep{border-top:1px solid #ddd;margin:4px -7px}.pdt-table-menu>button{display:block;width:100%;text-align:left;border:0;background:#fff;padding:6px 5px;color:#245b91;cursor:pointer;font:12px Arial,sans-serif}.pdt-table-menu>button:hover{background:#eaf2fb}.body table[data-pdt-table],.hz table[data-pdt-table],.aed table[data-pdt-table]{border-collapse:collapse;max-width:100%}.body table[data-pdt-table] td,.hz table[data-pdt-table] td,.aed table[data-pdt-table] td{border:1px solid #555;padding:5px 7px;min-width:24px;vertical-align:top}.body table[data-pdt-table],.hz table[data-pdt-table],.aed table[data-pdt-table]{table-layout:fixed;max-width:100%}.body table[data-pdt-table] td,.hz table[data-pdt-table] td,.aed table[data-pdt-table] td{box-sizing:border-box}.pdt-table-resizing,.pdt-table-resizing *{user-select:none!important;cursor:col-resize!important}';document.head.append(st);document.addEventListener('mousedown',e=>{if(tableMenuNode&&!tableMenuNode.contains(e.target)&&e.target!==tableMenuButton)closeTableMenu()});window.addEventListener('resize',closeTableMenu)})();
 
 
-/* Word-like table editing: drag row/column borders and use right-click table commands. */
+/* Word-like table editing: reliable drag sizing, row/column commands and Word-table paste. */
 (function(){
  let drag=null,menu=null;
  const editorRoot=n=>n&&n.closest&&n.closest('.body,.hz,.aed');
- function ensureCols(t){let cg=t.querySelector(':scope > colgroup');if(!cg){cg=document.createElement('colgroup');const count=Math.max(1,t.rows[0]?.cells.length||1);for(let i=0;i<count;i++)cg.append(document.createElement('col'));t.insertBefore(cg,t.firstChild)}return [...cg.children]}
- document.addEventListener('pointerdown',e=>{const cell=e.target.closest&&e.target.closest('td,th'),t=cell&&cell.closest('table');if(!cell||!t||!editorRoot(t))return;const r=cell.getBoundingClientRect(),edgeX=Math.abs(e.clientX-r.right),edgeY=Math.abs(e.clientY-r.bottom);if(edgeX>6&&edgeY>6)return;const col=cell.cellIndex,row=cell.parentElement.rowIndex;if(edgeX<=6){const cols=ensureCols(t),w=cols.map(c=>c.getBoundingClientRect().width||t.getBoundingClientRect().width/cols.length);drag={kind:'col',t,cols,col,start:e.clientX,widths:w};}else{drag={kind:'row',t,cell,row,start:e.clientY,height:cell.getBoundingClientRect().height};}e.preventDefault();});
- document.addEventListener('pointermove',e=>{if(!drag)return;if(drag.kind==='col'){const delta=e.clientX-drag.start,cols=drag.cols,n=cols.length,i=Math.min(drag.col,n-1),base=drag.widths[i],next=Math.max(28,base+delta);cols[i].style.width=next+'px';if(i<n-1)cols[i+1].style.width=Math.max(28,drag.widths[i+1]-delta)+'px';}else{drag.cell.style.height=Math.max(22,drag.height+e.clientY-drag.start)+'px'}});
- document.addEventListener('pointerup',()=>{if(drag){const root=editorRoot(drag.t);if(root&&root.classList.contains('body')){reflow();scheduleSave()}else if(typeof fitChk==='function')fitChk();drag=null}});
+ const colCount=t=>Math.max(1,...[...t.rows].map(r=>r.cells.length));
+ function ensureCols(t){
+  let cg=t.querySelector(':scope > colgroup');
+  if(!cg){cg=document.createElement('colgroup');t.insertBefore(cg,t.firstChild)}
+  const count=colCount(t);
+  while(cg.children.length<count)cg.append(document.createElement('col'));
+  while(cg.children.length>count)cg.lastElementChild.remove();
+  return [...cg.children];
+ }
+ function prepareTable(t){
+  t.setAttribute('data-pdt-table','1');t.style.borderCollapse='collapse';t.style.tableLayout='fixed';
+  if(!t.style.width)t.style.width='100%';
+  const cols=ensureCols(t),rect=t.getBoundingClientRect();
+  if(cols.every(c=>!c.style.width)){const w=(rect.width||600)/cols.length;cols.forEach(c=>c.style.width=w+'px')}
+  [...t.rows].forEach(row=>[...row.cells].forEach(cell=>{cell.style.boxSizing='border-box';if(!cell.style.border)cell.style.border='1px solid #555';if(!cell.style.padding)cell.style.padding='5px 7px';cell.style.minWidth='28px';cell.style.verticalAlign='top'}));
+  return cols;
+ }
+ document.addEventListener('pointerdown',e=>{
+  if(e.button!==0)return;
+  const cell=e.target.closest&&e.target.closest('td,th'),t=cell&&cell.closest('table');
+  if(!cell||!t||!editorRoot(t))return;
+  const r=cell.getBoundingClientRect(),dx=Math.abs(e.clientX-r.right),dy=Math.abs(e.clientY-r.bottom);
+  if(dx>8&&dy>8)return;
+  const cols=prepareTable(t),col=cell.cellIndex,row=cell.parentElement.rowIndex;
+  if(dx<=8){
+   const widths=cols.map((c,i)=>c.getBoundingClientRect().width||r.width/cols.length);
+   drag={kind:'col',t,cols,col:Math.min(col,cols.length-1),start:e.clientX,widths,total:widths.reduce((a,b)=>a+b,0)};
+  }else{
+   const tr=cell.parentElement;drag={kind:'row',t,tr,start:e.clientY,height:tr.getBoundingClientRect().height};
+  }
+  try{cell.setPointerCapture(e.pointerId)}catch(_){}
+  document.body.classList.add('pdt-table-resizing');e.preventDefault();
+ });
+ document.addEventListener('pointermove',e=>{
+  if(!drag)return;
+  if(drag.kind==='col'){
+   const i=drag.col;const delta=e.clientX-drag.start, min=28;
+   if(i>=drag.cols.length-1){const width=Math.max(120,drag.total+delta);drag.t.style.width=width+'px';drag.t.style.maxWidth='100%';drag.cols[i].style.width=Math.max(min,drag.widths[i]+delta)+'px';}
+   else{const left=Math.max(min,Math.min(drag.widths[i]+delta,drag.widths[i]+drag.widths[i+1]-min));const right=drag.widths[i]+drag.widths[i+1]-left;drag.cols[i].style.width=left+'px';drag.cols[i+1].style.width=right+'px';}
+  }else drag.tr.style.height=Math.max(22,drag.height+e.clientY-drag.start)+'px';
+  e.preventDefault();
+ });
+ function finishDrag(){if(!drag)return;const root=editorRoot(drag.t);drag=null;document.body.classList.remove('pdt-table-resizing');if(root&&root.classList.contains('body')){reflow();scheduleSave()}else if(typeof fitChk==='function')fitChk()}
+ document.addEventListener('pointerup',finishDrag);document.addEventListener('pointercancel',finishDrag);
  function close(){if(menu){menu.remove();menu=null}}
- document.addEventListener('contextmenu',e=>{const cell=e.target.closest&&e.target.closest('td,th'),t=cell&&cell.closest('table');if(!t||!editorRoot(t))return;e.preventDefault();close();menu=document.createElement('div');menu.className='pdt-table-menu no-print';menu.style.left=Math.min(e.clientX,innerWidth-230)+'px';menu.style.top=Math.min(e.clientY,innerHeight-220)+'px';menu.innerHTML='<div class="ptm-title">Table options</div><button data-tact="row-before">Insert row above</button><button data-tact="row-after">Insert row below</button><button data-tact="col-before">Insert column left</button><button data-tact="col-after">Insert column right</button><button data-tact="del-row">Delete row</button><button data-tact="del-col">Delete column</button><button data-tact="del-table">Delete table</button>';document.body.append(menu);menu.addEventListener('click',ev=>{const b=ev.target.closest('[data-tact]');if(!b)return;const a=b.dataset.tact,r=cell.parentElement,ri=r.rowIndex,ci=cell.cellIndex;if(a==='row-before'||a==='row-after'){const nr=t.insertRow(a==='row-before'?ri:ri+1);[...r.cells].forEach(c=>{const nc=nr.insertCell();nc.style.cssText=c.style.cssText;nc.innerHTML='<br>'})}else if(a==='col-before'||a==='col-after'){const ix=ci+(a==='col-after'?1:0);[...t.rows].forEach(row=>{const nc=row.insertCell(ix);nc.style.cssText=cell.style.cssText;nc.innerHTML='<br>'});const cols=ensureCols(t);const c=document.createElement('col');cols[0]?.parentNode.insertBefore(c,cols[ix]||null)}else if(a==='del-row'){r.remove();if(!t.rows.length)t.remove()}else if(a==='del-col'){[...t.rows].forEach(row=>row.cells[ci]?.remove());ensureCols(t)[ci]?.remove();if(!t.rows.length||!t.rows[0].cells.length)t.remove()}else if(a==='del-table')t.remove();close();const root=editorRoot(t)||document.querySelector('.body');if(root&&root.classList.contains('body')){reflow();scheduleSave()}else if(typeof fitChk==='function')fitChk()});});
+ document.addEventListener('contextmenu',e=>{
+  const cell=e.target.closest&&e.target.closest('td,th'),t=cell&&cell.closest('table');if(!t||!editorRoot(t))return;
+  e.preventDefault();close();menu=document.createElement('div');menu.className='pdt-table-menu no-print';menu.style.left=Math.min(e.clientX,innerWidth-230)+'px';menu.style.top=Math.min(e.clientY,innerHeight-250)+'px';
+  menu.innerHTML='<div class="ptm-title">Table options</div><button data-tact="row-before">Insert row above</button><button data-tact="row-after">Insert row below</button><button data-tact="col-before">Insert column left</button><button data-tact="col-after">Insert column right</button><button data-tact="del-row">Delete row</button><button data-tact="del-col">Delete column</button><button data-tact="del-table">Delete table</button>';
+  document.body.append(menu);menu.addEventListener('click',ev=>{
+   const b=ev.target.closest('[data-tact]');if(!b)return;const a=b.dataset.tact,r=cell.parentElement,ri=r.rowIndex,ci=cell.cellIndex;
+   if(a==='row-before'||a==='row-after'){const nr=t.insertRow(a==='row-before'?ri:ri+1);[...r.cells].forEach(c=>{const nc=nr.insertCell();nc.style.cssText=c.style.cssText;nc.innerHTML='<br>'})}
+   else if(a==='col-before'||a==='col-after'){const ix=ci+(a==='col-after'?1:0);[...t.rows].forEach(row=>{const nc=row.insertCell(ix);nc.style.cssText=cell.style.cssText;nc.innerHTML='<br>'});const cols=ensureCols(t),c=document.createElement('col');cols[0]?.parentNode.insertBefore(c,cols[ix]||null);prepareTable(t)}
+   else if(a==='del-row'){r.remove();if(!t.rows.length)t.remove()}
+   else if(a==='del-col'){[...t.rows].forEach(row=>row.cells[ci]?.remove());const cg=t.querySelector(':scope > colgroup');cg?.children[ci]?.remove();if(!t.rows.length||!t.rows[0].cells.length)t.remove()}
+   else if(a==='del-table')t.remove();
+   close();const root=editorRoot(t)||document.querySelector('.body');if(root&&root.classList.contains('body')){reflow();scheduleSave()}else if(typeof fitChk==='function')fitChk();
+  });
+ });
  document.addEventListener('mousedown',e=>{if(menu&&!menu.contains(e.target))close()});
+ // Preserve real table markup copied from Microsoft Word instead of flattening it to text.
+ document.addEventListener('paste',e=>{
+  const target=e.target,root=editorRoot(target);if(!root)return;
+  const html=e.clipboardData&&e.clipboardData.getData('text/html');if(!html||!/<table[\s>]/i.test(html))return;
+  e.preventDefault();
+  try{
+   const doc=new DOMParser().parseFromString(html,'text/html');
+   const tables=[...doc.querySelectorAll('table')];if(!tables.length)return;
+   const frag=document.createDocumentFragment();
+   tables.forEach((source,idx)=>{
+    const t=document.createElement('table');t.setAttribute('data-pdt-table','1');
+    ['width','border','cellpadding','cellspacing','align'].forEach(a=>{if(source.hasAttribute(a))t.setAttribute(a,source.getAttribute(a))});
+    t.style.cssText='border-collapse:collapse;table-layout:fixed;width:100%;max-width:100%;margin:8pt 0;';
+    [...source.rows].forEach(sr=>{const tr=t.insertRow();if(sr.style.height)tr.style.height=sr.style.height;[...sr.cells].forEach(sc=>{const c=tr.insertCell();['colSpan','rowSpan'].forEach(a=>{if(sc[a]>1)c[a]=sc[a]});c.innerHTML=sc.innerHTML;c.style.cssText=sc.getAttribute('style')||'';c.style.border=c.style.border||'1px solid #555';c.style.padding=c.style.padding||'4px 6px';c.style.verticalAlign=c.style.verticalAlign||'top';c.style.minWidth='28px';c.querySelectorAll('script,style,iframe,object').forEach(n=>n.remove())})});
+    prepareTable(t);frag.append(t);if(idx<tables.length-1)frag.append(document.createElement('br'));
+   });
+   let range=null;const ss=getSelection();if(ss&&ss.rangeCount)range=ss.getRangeAt(0);if(!range||!root.contains(range.commonAncestorContainer)){if(typeof restore==='function'){restore();if(ss.rangeCount)range=ss.getRangeAt(0)}}
+   if(!range)return;range.deleteContents();range.insertNode(frag);if(root.classList.contains('body')){reflow();scheduleSave()}else if(typeof fitChk==='function')fitChk();
+  }catch(err){console.error('Word table paste failed',err)}
+ });
 })();
 
 /* toolbar */
