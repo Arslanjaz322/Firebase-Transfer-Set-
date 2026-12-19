@@ -55,7 +55,7 @@ export type KindPlan = {
   pending: boolean;
   price: { amount: number; currency: string } | null;
 };
-export type PayMethodInfo = { id: "easypaisa" | "jazzcash" | "bank"; label: string; account: string };
+export type PayMethodInfo = { id: "easypaisa" | "jazzcash" | "bank"; label: string; account: string; qr: boolean };
 export type Plan = {
   country: string | null;
   fields: KindPlan;
@@ -82,7 +82,12 @@ export type PaymentRow = {
   reviewed_at: string | null;
 };
 
-export async function createPayment(input: { kind: SaveKind; method: string; txn_ref: string; sender: string }) {
+/** The owner's QR image for a payment method (null if none was uploaded). */
+export async function getPayQr(method: string) {
+  return api<string | null>("payments.qr", { method });
+}
+
+export async function createPayment(input: { kind: SaveKind; method: string; txn_ref: string; sender: string; proof?: string }) {
   return api<{ id: string; status: "pending" }>("payments.create", input);
 }
 
@@ -207,4 +212,27 @@ export function untilLabel(iso: string | null | undefined) {
   if (!iso) return "";
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+
+/** Shrinks a payment screenshot (JPG/PNG) to a small JPEG data URL (about 100-300 KB) so it uploads fast. */
+export async function shrinkImage(file: File, maxSide = 1200, quality = 0.72, format: "jpeg" | "png" = "jpeg"): Promise<string> {
+  if (!/^image\/(jpeg|png)$/.test(file.type)) throw new Error("Please choose a JPG or PNG screenshot.");
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const k = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(img.naturalWidth * k));
+    c.height = Math.max(1, Math.round(img.naturalHeight * k));
+    const x = c.getContext("2d");
+    if (!x) throw new Error("Couldn't read the picture.");
+    x.fillStyle = "#fff";
+    x.fillRect(0, 0, c.width, c.height);
+    x.drawImage(img, 0, 0, c.width, c.height);
+    return format === "png" ? c.toDataURL("image/png") : c.toDataURL("image/jpeg", quality);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }

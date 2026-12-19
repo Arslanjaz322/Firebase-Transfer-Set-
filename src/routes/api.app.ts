@@ -6,8 +6,8 @@ import {
   canPay,
   FREE_LIMITS,
   getPlan,
+  getQr,
   isKind,
-  isUnlimited,
   mayAddSave,
   PAYMENT_METHODS,
   payInstructions,
@@ -22,6 +22,8 @@ import {
  */
 const MAX_DATA_CHARS = 1_500_000;
 const MAX_PAGES_CHARS = 8_000_000;
+/** Payment screenshot (base64 JPEG data URL). The browser shrinks it to ~300 KB first. */
+const MAX_PROOF_CHARS = 900_000;
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
@@ -295,8 +297,15 @@ async function createPayment(db: D1Database, uid: string, country: string | null
   if (!(PAYMENT_METHODS as readonly string[]).includes(method) || !payInstructions().methods.some((m) => m.id === method)) {
     throw new ApiError("Please choose one of the available payment methods.");
   }
-  const txn = str(b["txn_ref"], 64).trim().toUpperCase();
-  if (!/^[A-Z0-9][A-Z0-9 _-]{3,63}$/.test(txn)) throw new ApiError("Enter the transaction ID from your payment confirmation message.");
+  // Proof of payment: a transaction ID, a screenshot, or both.
+  const proofRaw = typeof b["proof"] === "string" ? (b["proof"] as string) : "";
+  const proof = proofRaw.trim();
+  if (proof && (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(proof) || proof.length > MAX_PROOF_CHARS)) {
+    throw new ApiError("The screenshot could not be used. Please choose a smaller JPG/PNG picture.");
+  }
+  let txn = str(b["txn_ref"], 64).trim().toUpperCase();
+  if (!txn && proof) txn = `SHOT-${crypto.randomUUID().replace(/-/g, "").slice(0, 12).toUpperCase()}`;
+  if (!/^[A-Z0-9][A-Z0-9 _-]{3,63}$/.test(txn)) throw new ApiError("Enter the transaction ID from your payment confirmation message, or attach a screenshot of the payment.");
   const sender = str(b["sender"], 40).trim();
 
   const pending = await db
@@ -310,8 +319,8 @@ async function createPayment(db: D1Database, uid: string, country: string | null
   const id = crypto.randomUUID();
   try {
     await db
-      .prepare("INSERT INTO payments (id, user_id, kind, amount, currency, country, method, sender, txn_ref, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)")
-      .bind(id, uid, kind, price.amount, price.currency, country, method, sender || null, txn, nowIso())
+      .prepare("INSERT INTO payments (id, user_id, kind, amount, currency, country, method, sender, txn_ref, status, created_at, proof) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)")
+      .bind(id, uid, kind, price.amount, price.currency, country, method, sender || null, txn, nowIso(), proof || null)
       .run();
   } catch (e) {
     if (e instanceof Error && /UNIQUE/i.test(e.message)) throw new ApiError("This transaction ID was already submitted.", 409);
@@ -334,6 +343,11 @@ async function handle(db: D1Database, user: FirebaseUser, b: Body, country: stri
       return getPlan(db, uid, country);
     case "payments.create":
       return createPayment(db, uid, country, b);
+    case "payments.qr": {
+      const method = str(b["method"], 20);
+      if (!(PAYMENT_METHODS as readonly string[]).includes(method)) return null;
+      return getQr(db, method);
+    }
     case "payments.list": {
       const { results } = await db
         .prepare("SELECT id, kind, amount, currency, method, txn_ref, status, note, created_at, reviewed_at FROM payments WHERE user_id = ? ORDER BY created_at DESC LIMIT 50")

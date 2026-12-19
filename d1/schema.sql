@@ -116,11 +116,19 @@ CREATE TABLE IF NOT EXISTS payments (
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
   note TEXT,
   created_at TEXT NOT NULL,
-  reviewed_at TEXT
+  reviewed_at TEXT,
+  proof TEXT                  -- optional payment screenshot (JPEG data URL)
 );
 CREATE INDEX IF NOT EXISTS payments_user_idx ON payments (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS payments_status_idx ON payments (status, created_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS payments_txn_idx ON payments (method, txn_ref);
+
+-- The owner's own payment QR images (one per method), shown in the payment window.
+CREATE TABLE IF NOT EXISTS payment_qr (
+  method TEXT PRIMARY KEY,
+  image TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS migrations (
   name TEXT PRIMARY KEY,

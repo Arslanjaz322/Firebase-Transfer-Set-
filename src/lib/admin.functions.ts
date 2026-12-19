@@ -114,6 +114,7 @@ export type AdminPayment = {
   note: string | null;
   created_at: string;
   reviewed_at: string | null;
+  has_proof: number;
 };
 
 /** Payment requests people have sent (newest first, waiting ones on top). */
@@ -124,13 +125,59 @@ export const adminPayments = createServerFn({ method: "GET" }).handler(async ():
   const { results } = await db
     .prepare(
       `SELECT pay.id, pay.user_id, COALESCE(p.full_name, p.email, 'Unknown user') AS who, pay.kind, pay.amount, pay.currency, pay.country,
-              pay.method, pay.sender, pay.txn_ref, pay.status, pay.note, pay.created_at, pay.reviewed_at
+              pay.method, pay.sender, pay.txn_ref, pay.status, pay.note, pay.created_at, pay.reviewed_at, (pay.proof IS NOT NULL AND pay.proof != '') AS has_proof
          FROM payments pay LEFT JOIN profiles p ON p.id = pay.user_id
         ORDER BY (pay.status = 'pending') DESC, pay.created_at DESC LIMIT 200`,
     )
     .all<AdminPayment>();
   return results;
 });
+
+/** Payment QR images the owner uploaded (which methods have one). */
+export const adminQrList = createServerFn({ method: "GET" }).handler(async (): Promise<Record<string, string>> => {
+  if (!(await requestIsAdmin())) throw new Error("Unauthorized");
+  const { getDb } = await import("./db.server");
+  const db = await getDb();
+  const { results } = await db.prepare("SELECT method, image FROM payment_qr").all<{ method: string; image: string }>();
+  return Object.fromEntries(results.map((r) => [r.method, r.image]));
+});
+
+/** Save (or remove, with image = null) the QR image shown to customers for one payment method. */
+export const adminSetQr = createServerFn({ method: "POST" })
+  .inputValidator((d) =>
+    z
+      .object({
+        method: z.enum(["easypaisa", "jazzcash", "bank"]),
+        image: z
+          .string()
+          .max(600_000)
+          .regex(/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/)
+          .nullable(),
+      })
+      .parse(d),
+  )
+  .handler(async ({ data }) => {
+    if (!(await requestIsAdmin())) throw new Error("Unauthorized");
+    const { getDb, nowIso } = await import("./db.server");
+    const db = await getDb();
+    if (data.image) {
+      await db.prepare("INSERT OR REPLACE INTO payment_qr (method, image, updated_at) VALUES (?, ?, ?)").bind(data.method, data.image, nowIso()).run();
+    } else {
+      await db.prepare("DELETE FROM payment_qr WHERE method = ?").bind(data.method).run();
+    }
+    return { ok: true as const };
+  });
+
+/** The screenshot a customer attached to one payment (loaded only when the owner opens it). */
+export const adminPaymentProof = createServerFn({ method: "POST" })
+  .inputValidator((d) => z.object({ id: z.string().min(1).max(64) }).parse(d))
+  .handler(async ({ data }): Promise<string | null> => {
+    if (!(await requestIsAdmin())) throw new Error("Unauthorized");
+    const { getDb } = await import("./db.server");
+    const db = await getDb();
+    const row = await db.prepare("SELECT proof FROM payments WHERE id = ?").bind(data.id).first<{ proof: string | null }>();
+    return row?.proof ?? null;
+  });
 
 /** Approve (unlocks unlimited saves for that option for 30 days; approving a renewal adds another 30 days) or reject a payment request. */
 export const adminReviewPayment = createServerFn({ method: "POST" })

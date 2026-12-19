@@ -58,15 +58,26 @@ export function priceFor(kind: Kind): { amount: number; currency: string } | nul
   return { amount: Number.isFinite(n) && n > 0 ? Math.round(n) : 500, currency: "PKR" };
 }
 
-export type PayMethodInfo = { id: PaymentMethod; label: string; account: string };
+export type PayMethodInfo = { id: PaymentMethod; label: string; account: string; /** the owner uploaded a QR image for this method */ qr: boolean };
 
 /** Where the money should be sent. Everything comes from the website settings (environment variables). */
 export function payInstructions(): { accountName: string; methods: PayMethodInfo[]; note: string } {
   const methods: PayMethodInfo[] = [];
-  if (env("PAY_EASYPAISA_NUMBER")) methods.push({ id: "easypaisa", label: "Easypaisa", account: env("PAY_EASYPAISA_NUMBER") });
-  if (env("PAY_JAZZCASH_NUMBER")) methods.push({ id: "jazzcash", label: "JazzCash", account: env("PAY_JAZZCASH_NUMBER") });
-  if (env("PAY_BANK_DETAILS")) methods.push({ id: "bank", label: "Bank transfer", account: env("PAY_BANK_DETAILS") });
+  if (env("PAY_EASYPAISA_NUMBER")) methods.push({ id: "easypaisa", label: "Easypaisa", account: env("PAY_EASYPAISA_NUMBER"), qr: false });
+  if (env("PAY_JAZZCASH_NUMBER")) methods.push({ id: "jazzcash", label: "JazzCash", account: env("PAY_JAZZCASH_NUMBER"), qr: false });
+  if (env("PAY_BANK_DETAILS")) methods.push({ id: "bank", label: "Bank transfer", account: env("PAY_BANK_DETAILS"), qr: false });
   return { accountName: env("PAY_ACCOUNT_NAME"), methods, note: env("PAY_NOTE") };
+}
+
+/** Which methods have a QR image uploaded by the owner. */
+export async function qrMethods(db: D1Database): Promise<Set<string>> {
+  const { results } = await db.prepare("SELECT method FROM payment_qr").all<{ method: string }>();
+  return new Set(results.map((r) => r.method));
+}
+
+export async function getQr(db: D1Database, method: string): Promise<string | null> {
+  const row = await db.prepare("SELECT image FROM payment_qr WHERE method = ?").bind(method).first<{ image: string }>();
+  return row?.image ?? null;
 }
 
 export type KindPlan = {
@@ -110,6 +121,11 @@ export async function isUnlimited(db: D1Database, uid: string, kind: Kind) {
   return !!exp && Date.parse(exp) > Date.now();
 }
 
+async function withQr<T extends { methods: PayMethodInfo[] }>(db: D1Database, info: T): Promise<T> {
+  const have = await qrMethods(db);
+  return { ...info, methods: info.methods.map((m) => ({ ...m, qr: have.has(m.id) })) };
+}
+
 export async function getPlan(db: D1Database, uid: string, country: string | null): Promise<Plan> {
   const [fUsed, gUsed, ents, pend] = await Promise.all([
     countSaves(db, uid, "fields"),
@@ -137,7 +153,7 @@ export async function getPlan(db: D1Database, uid: string, country: string | nul
     country,
     fields: make("fields", fUsed),
     files,
-    payInfo: files.canPay ? payInstructions() : null,
+    payInfo: files.canPay ? await withQr(db, payInstructions()) : null,
   };
 }
 

@@ -31,16 +31,22 @@ Type = **Text**. Add these (leave out the methods you don't use):
 
 Press **Deploy / Save**. (Editing `.env.example` in the zip does nothing by itself - it is only a template. The values must be set in Cloudflare.)
 
+## Step 2b - Add your payment QR codes (optional, recommended)
+Open `https://YOUR-SITE/admin` -> **Payments** -> **Payment QR codes**. For each method click **Upload** and choose the QR image
+from your Easypaisa / JazzCash app (or your bank app) - a screenshot cropped to the QR is fine. Customers who pick that method see the
+QR in the payment window and can scan it. Use **Replace** / **Remove** to change it. (Wallet QR codes are issued by Easypaisa / JazzCash /
+your bank, so the website cannot create them - you upload yours.)
+
 ## Step 3 - Test it yourself
 1. Sign in to the website with a normal (non-admin) test account, open the editor, choose a document category and click **Save -> Save file**. The first save is free.
 2. Click **Save file** again with a new file name. The **Unlock unlimited file saves** window should open with the price, your account name and your payment methods.
-3. Send a small real payment (or use a friend), pick the method, type the **transaction ID** from the confirmation SMS/app (4-64 letters/numbers), optionally the sender number, and press submit. The window shows "waiting for review".
+3. Send a small real payment (or use a friend), pick the method, type the **transaction ID** from the confirmation SMS/app (4-64 letters/numbers) **or attach a screenshot** of the payment (either one is enough; both is best), optionally the sender number, and press submit. The window shows "waiting for review".
 
 If you test from outside Pakistan the window says payments are not available. To test from another country, temporarily add its code in
 `src/lib/plans.server.ts` -> `PAYMENT_REGIONS.files` (for example `["PK", "US"]`), deploy, test, then remove it again.
 
 ## Step 4 - Approve the payment
-1. Check in your Easypaisa / JazzCash / bank app that the money really arrived and that the transaction ID matches.
+1. Check in your Easypaisa / JazzCash / bank app that the money really arrived and that the transaction ID matches. If the customer sent a screenshot, click **View screenshot** on the request and compare amount, date and account.
 2. Open `https://YOUR-SITE/admin` -> **Payments**.
 3. Click **Approve** (the customer gets unlimited file saves immediately) or **Reject** (add a note if you like).
 

@@ -206,6 +206,13 @@ describe("data API on D1", () => {
       expect((await call(t, { ...pay, method: "paypal" }, "PK")).status).toBe(400);
       expect((await call(t, { ...pay, txn_ref: "x" }, "PK")).status).toBe(400);
 
+      // a screenshot can replace the transaction ID; junk "screenshots" are refused (checked on a second user so the next steps are unchanged)
+      const shotUser = await token("shot1");
+      const shot = { ...pay, txn_ref: "" };
+      expect((await call(shotUser, shot, "PK")).status).toBe(400);
+      expect((await call(shotUser, { ...shot, proof: "data:text/html;base64,AAAA" }, "PK")).status).toBe(400);
+      expect((await call(shotUser, { ...shot, proof: "data:image/jpeg;base64,/9j/4AAQSkZJRg==" }, "PK")).status).toBe(200);
+
       const sent = await call(t, pay, "PK");
       expect(sent.status).toBe(200);
       expect(sent.body.data.status).toBe("pending");

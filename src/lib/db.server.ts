@@ -50,6 +50,8 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS payments_user_idx ON payments (user_id, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS payments_status_idx ON payments (status, created_at DESC)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS payments_txn_idx ON payments (method, txn_ref)`,
+  // The owner's own payment QR images (one per method), shown to customers in the payment window.
+  `CREATE TABLE IF NOT EXISTS payment_qr (method TEXT PRIMARY KEY, image TEXT NOT NULL, updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`,
 ];
 
@@ -92,6 +94,16 @@ export function getDb(): Promise<D1Database> {
             db.prepare("UPDATE entitlements SET expires_at = strftime('%Y-%m-%dT%H:%M:%fZ', granted_at, '+30 days') WHERE expires_at IS NULL"),
             db.prepare("INSERT OR IGNORE INTO migrations (name, applied_at) VALUES (?, ?)").bind(m2, nowIso()),
           ]);
+        }
+        // Payment proof: an optional screenshot (small JPEG, stored as a data URL) sent instead of / with the transaction ID.
+        const m3 = "payments_proof";
+        if (!(await db.prepare("SELECT name FROM migrations WHERE name = ?").bind(m3).first())) {
+          try {
+            await db.prepare("ALTER TABLE payments ADD COLUMN proof TEXT").run();
+          } catch (e) {
+            if (!/duplicate column/i.test(e instanceof Error ? e.message : String(e))) throw e;
+          }
+          await db.prepare("INSERT OR IGNORE INTO migrations (name, applied_at) VALUES (?, ?)").bind(m3, nowIso()).run();
         }
         return db;
       })

@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Clock, Loader2, Lock } from "lucide-react";
+import { CheckCircle2, Clock, ImagePlus, Loader2, Lock, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { createPayment, errorMessage, FREE_FILE_SAVES, MAX_FILES, untilLabel, type Plan, type SaveKind } from "@/lib/files";
+import { createPayment, errorMessage, FREE_FILE_SAVES, getPayQr, MAX_FILES, shrinkImage, untilLabel, type Plan, type SaveKind } from "@/lib/files";
 
 const COPY: Record<SaveKind, { title: string; used: string; unlocked: string }> = {
   fields: {
@@ -32,6 +32,9 @@ export function PaywallDialog({ kind, plan, onClose }: { kind: SaveKind | null; 
   const [sender, setSender] = useState("");
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
+  const [proof, setProof] = useState<{ name: string; data: string } | null>(null);
+  const [reading, setReading] = useState(false);
+  const [qr, setQr] = useState<string | null>(null);
 
   const kp = kind && plan ? plan[kind] : null;
   const info = plan?.payInfo ?? null;
@@ -41,11 +44,25 @@ export function PaywallDialog({ kind, plan, onClose }: { kind: SaveKind | null; 
       setTxn("");
       setSender("");
       setSent(false);
+      setProof(null);
     }
   }, [kind]);
   useEffect(() => {
     if (info?.methods.length && !info.methods.some((m) => m.id === method)) setMethod(info.methods[0]!.id);
   }, [info, method]);
+
+  const chosenHasQr = !!info?.methods.find((m) => m.id === method)?.qr;
+  useEffect(() => {
+    setQr(null);
+    if (!kind || !chosenHasQr) return;
+    let live = true;
+    getPayQr(method)
+      .then((d) => live && setQr(d))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [kind, method, chosenHasQr]);
 
   if (!kind) return null;
   const copy = COPY[kind];
@@ -61,13 +78,27 @@ export function PaywallDialog({ kind, plan, onClose }: { kind: SaveKind | null; 
     if (!kind) return;
     setBusy(true);
     try {
-      await createPayment({ kind, method, txn_ref: txn, sender });
+      await createPayment({ kind, method, txn_ref: txn, sender, ...(proof ? { proof: proof.data } : {}) });
       setSent(true);
       void qc.invalidateQueries({ queryKey: ["plan"] });
     } catch (er) {
       toast.error(errorMessage(er, "Couldn't send the payment details. Please try again."));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function pickProof(e: React.ChangeEvent<HTMLInputElement>) {
+    const f = e.target.files?.[0];
+    e.target.value = "";
+    if (!f) return;
+    setReading(true);
+    try {
+      setProof({ name: f.name, data: await shrinkImage(f) });
+    } catch (er) {
+      toast.error(errorMessage(er, "Couldn't read that picture. Try another screenshot."));
+    } finally {
+      setReading(false);
     }
   }
 
@@ -129,15 +160,36 @@ export function PaywallDialog({ kind, plan, onClose }: { kind: SaveKind | null; 
             </button>
           ))}
         </div>
+        {qr && (
+          <div className="flex flex-col items-center gap-1.5 rounded-2xl border border-border p-3">
+            <img src={qr} alt={`${chosen.label} QR code`} className="size-48 rounded-lg bg-white object-contain" />
+            <span className="text-xs text-muted-foreground">Scan with your {chosen.label} app to pay {kp.price ? `${kp.price.currency} ${kp.price.amount.toLocaleString()}` : ""}</span>
+          </div>
+        )}
         {info.note && <p className="text-xs text-muted-foreground">{info.note}</p>}
         <p className="text-sm text-muted-foreground">
-          Send the amount to the account above, then enter the transaction ID from the confirmation message.
+          Send the amount to the account above, then enter the transaction ID from the confirmation message <b>or</b> attach a screenshot of the payment.
         </p>
-        <Input value={txn} onChange={(e) => setTxn(e.target.value)} placeholder="Transaction ID" className="h-11" maxLength={64} required aria-label="Transaction ID" />
+        <Input value={txn} onChange={(e) => setTxn(e.target.value)} placeholder="Transaction ID" className="h-11" maxLength={64} aria-label="Transaction ID" />
+        <div className="text-center text-xs text-muted-foreground">- or -</div>
+        {proof ? (
+          <div className="flex items-center gap-3 rounded-2xl border border-border p-2">
+            <img src={proof.data} alt="Payment screenshot" className="size-14 rounded-xl object-cover" />
+            <span className="min-w-0 flex-1 truncate text-sm">{proof.name}</span>
+            <Button type="button" variant="ghost" size="icon" aria-label="Remove screenshot" onClick={() => setProof(null)}>
+              <X />
+            </Button>
+          </div>
+        ) : (
+          <label className="flex h-11 cursor-pointer items-center justify-center gap-2 rounded-2xl border border-dashed border-border text-sm text-muted-foreground hover:bg-secondary/50">
+            {reading ? <Loader2 className="size-4 animate-spin" /> : <ImagePlus className="size-4" />} Attach payment screenshot (JPG / PNG)
+            <input type="file" accept="image/jpeg,image/png" className="hidden" onChange={(e) => void pickProof(e)} />
+          </label>
+        )}
         <Input value={sender} onChange={(e) => setSender(e.target.value)} placeholder="Your number / account (optional)" className="h-11" maxLength={40} aria-label="Your number or account" />
         <DialogFooter>
           <Button type="button" variant="pill" onClick={onClose}>Not now</Button>
-          <Button type="submit" variant="ink" className="px-5" disabled={busy || txn.trim().length < 4}>
+          <Button type="submit" variant="ink" className="px-5" disabled={busy || reading || (txn.trim().length < 4 && !proof)}>
             {busy && <Loader2 className="animate-spin" />} I have paid
           </Button>
         </DialogFooter>
