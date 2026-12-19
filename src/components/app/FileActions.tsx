@@ -16,17 +16,21 @@ import {
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { deleteFile, renameFile, validateFileName, type FileSummary } from "@/lib/files";
+import { deleteFile, deleteFileSave, renameFile, renameFileSave, validateFileName, type FileSaveSummary, type FileSummary, type SaveKind } from "@/lib/files";
+
+type AnyFile = FileSummary | FileSaveSummary;
 
 function useRefresh() {
   const qc = useQueryClient();
   return () => {
     qc.invalidateQueries({ queryKey: ["files"] });
+    qc.invalidateQueries({ queryKey: ["filesaves"] });
+    qc.invalidateQueries({ queryKey: ["plan"] });
     qc.invalidateQueries({ queryKey: ["activity"] });
   };
 }
 
-export function RenameDialog({ file, onClose }: { file: FileSummary | null; onClose: () => void }) {
+export function RenameDialog({ file, kind = "fields", onClose }: { file: AnyFile | null; kind?: SaveKind; onClose: () => void }) {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const refresh = useRefresh();
@@ -52,7 +56,7 @@ export function RenameDialog({ file, onClose }: { file: FileSummary | null; onCl
             }
             setBusy(true);
             try {
-              await renameFile(file.id, name);
+              await (kind === "files" ? renameFileSave : renameFile)(file.id, name);
               refresh();
               toast.success("File renamed");
               onClose();
@@ -79,7 +83,7 @@ export function RenameDialog({ file, onClose }: { file: FileSummary | null; onCl
   );
 }
 
-export function DeleteDialog({ file, onClose }: { file: FileSummary | null; onClose: () => void }) {
+export function DeleteDialog({ file, kind = "fields", onClose }: { file: AnyFile | null; kind?: SaveKind; onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const refresh = useRefresh();
   return (
@@ -101,7 +105,7 @@ export function DeleteDialog({ file, onClose }: { file: FileSummary | null; onCl
               if (!file) return;
               setBusy(true);
               try {
-                await deleteFile(file.id);
+                await (kind === "files" ? deleteFileSave : deleteFile)(file.id);
                 refresh();
                 toast.success("File deleted");
                 onClose();

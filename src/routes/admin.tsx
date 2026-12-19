@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { BrandMark } from "@/components/app/BrandMark";
 import { BrandingEditor } from "@/components/app/BrandingEditor";
 import { HomeEditor } from "@/components/app/HomeEditor";
+import { PaymentsPanel } from "@/components/app/PaymentsPanel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -153,6 +154,7 @@ function AdminPanel() {
           <TabsList className="mb-6 h-11 rounded-full p-1">
             <TabsTrigger value="overview" className="rounded-full px-4">Overview</TabsTrigger>
             <TabsTrigger value="users" className="rounded-full px-4">Users</TabsTrigger>
+            <TabsTrigger value="payments" className="rounded-full px-4">Payments</TabsTrigger>
             <TabsTrigger value="home" className="rounded-full px-4">Home page</TabsTrigger>
             <TabsTrigger value="logo" className="rounded-full px-4">Logo</TabsTrigger>
             <TabsTrigger value="templates" className="rounded-full px-4">Templates</TabsTrigger>
@@ -223,6 +225,10 @@ function AdminPanel() {
                 ) : <p className="px-6 py-10 text-sm text-muted-foreground">No users yet.</p>}
               </div>
             )}
+          </TabsContent>
+
+          <TabsContent value="payments">
+            <PaymentsPanel />
           </TabsContent>
 
           <TabsContent value="home">

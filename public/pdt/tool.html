@@ -1579,7 +1579,8 @@ const remoteReady=loadRemote();remoteReady.then(()=>{if(DOC0)restoreDoc()});
   sync();applyCat()}
  function reset(){setState({})}
  async function openTemplateAdmin(){var lg=$('#lg');if(lg)lg.style.display='none';await remoteReady;LIST=clone(SAVED);CL=clone(CATS);PDL=clone(PDEFS);SZD=SZG;adminOn=true;$('#rres').textContent='';renderL();setBusy();$('#adm').style.display='flex';var c=$('#cpg');if(c)c.style.display='none'}
- window.PDT_BRIDGE={ready:remoteReady.then(function(){return true},function(){return true}),getState:getState,setState:setState,reset:reset,pageCount:function(){return $$('.page').length},onChange:function(f){subs.push(f);return function(){subs=subs.filter(function(x){return x!==f})}},openTemplateAdmin:openTemplateAdmin,clearLocal:function(){try{localStorage.removeItem('pdt_doc')}catch(e){}}};
+ function filePayload(){var names=CATS.filter(function(c){return SELC.has(c[0])}).map(function(c){return c[1]});var pages=visPages().map(function(p){var b=p.querySelector('.body');return{fl:p.dataset.flow||'',pid:p.dataset.pid||'',cats:p.dataset.cats||'',ps:p.getAttribute('style')||'',bs:b?b.getAttribute('style')||'':'',html:b?b.innerHTML:''}});return{cats:Array.from(SELC),catNames:names,pages:pages}}
+ window.PDT_BRIDGE={ready:remoteReady.then(function(){return true},function(){return true}),filePayload:filePayload,getState:getState,setState:setState,reset:reset,pageCount:function(){return $$('.page').length},onChange:function(f){subs.push(f);return function(){subs=subs.filter(function(x){return x!==f})}},openTemplateAdmin:openTemplateAdmin,clearLocal:function(){try{localStorage.removeItem('pdt_doc')}catch(e){}}};
 })();
 </script><style id="ts-theme">
 /* ===== Transfer Set theme (white & green) + print window design. Settings and controls are unchanged. ===== */

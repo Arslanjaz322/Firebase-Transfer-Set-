@@ -1,12 +1,12 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { ArrowRight, Cloud, FilePlus2, FileText, History, Layers } from "lucide-react";
 
 import { ActivityRow } from "@/components/app/ActivityList";
 import { AppShell } from "@/components/app/AppShell";
 import { EmptyFiles } from "@/components/app/EmptyFiles";
 import { displayName, useAuth } from "@/lib/auth";
-import { activityQuery, filesQuery, filledLabel, MAX_FILES, profileQuery } from "@/lib/files";
+import { activityQuery, fileSavesQuery, filesQuery, filledLabel, MAX_FILES, planQuery, profileQuery } from "@/lib/files";
 import { ago } from "@/lib/format";
 
 export const Route = createFileRoute("/_authenticated/dashboard")({
@@ -22,7 +22,11 @@ export const Route = createFileRoute("/_authenticated/dashboard")({
     ],
   }),
   loader: ({ context }) =>
-    Promise.all([context.queryClient.ensureQueryData(filesQuery()), context.queryClient.ensureQueryData(activityQuery())]),
+    Promise.all([
+      context.queryClient.ensureQueryData(filesQuery()),
+      context.queryClient.ensureQueryData(fileSavesQuery()),
+      context.queryClient.ensureQueryData(activityQuery()),
+    ]),
   component: Dashboard,
 });
 
@@ -34,6 +38,8 @@ function greeting() {
 function Dashboard() {
   const { user } = useAuth();
   const { data: files } = useSuspenseQuery(filesQuery());
+  const { data: fileSaves } = useSuspenseQuery(fileSavesQuery());
+  const { data: plan } = useQuery(planQuery());
   const { data: activity } = useSuspenseQuery(activityQuery());
   const { data: profile } = useSuspenseQuery(profileQuery(user!.id));
   const name = displayName(user, profile?.full_name).split(" ")[0];
@@ -42,7 +48,8 @@ function Dashboard() {
   const filled = files.reduce((n, f) => n + (f.filled_count || 0), 0);
 
   const stats = [
-    { label: `Saved files (max ${MAX_FILES})`, value: files.length, icon: FileText },
+    { label: plan?.fields.unlimited ? "Saved fields (unlimited)" : `Saved fields (${plan?.fields.free ?? MAX_FILES} free)`, value: files.length, icon: FileText },
+    { label: plan?.files.unlimited ? "Saved files (unlimited)" : `Saved files (${plan?.files.free ?? 1} free)`, value: fileSaves.length, icon: FileText },
     { label: "Details filled in", value: filled, icon: Layers },
     { label: "Changes this week", value: thisWeek, icon: History },
   ];
@@ -59,7 +66,7 @@ function Dashboard() {
         </p>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {stats.map(({ label, value, icon: Icon }) => (
           <div key={label} className="rounded-2xl border border-border bg-card p-5 shadow-card">
             <div className="flex items-center justify-between text-sm text-muted-foreground">

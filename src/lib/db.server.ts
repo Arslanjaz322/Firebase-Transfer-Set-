@@ -38,6 +38,19 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS kv_chunks (key TEXT NOT NULL, idx INTEGER NOT NULL, value TEXT NOT NULL, PRIMARY KEY (key, idx))`,
   `CREATE TABLE IF NOT EXISTS home_content (id INTEGER PRIMARY KEY CHECK (id = 1), content TEXT NOT NULL DEFAULT '{}', updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS site_branding (id INTEGER PRIMARY KEY CHECK (id = 1), logo_data TEXT, updated_at TEXT NOT NULL)`,
+  // "Field save": only the filled-in details (the form).
+  `CREATE TABLE IF NOT EXISTS field_saves (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, name TEXT NOT NULL, data TEXT NOT NULL DEFAULT '{}', filled_count INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS field_saves_user_updated_idx ON field_saves (user_id, updated_at DESC)`,
+  // "File save": the generated pages of the chosen category (pages live in kv_chunks under key filepages:<id>).
+  `CREATE TABLE IF NOT EXISTS file_saves (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, name TEXT NOT NULL, cats TEXT NOT NULL DEFAULT '[]', cat_names TEXT NOT NULL DEFAULT '', form TEXT NOT NULL DEFAULT '{}', page_count INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS file_saves_user_updated_idx ON file_saves (user_id, updated_at DESC)`,
+  // Paid unlocks (one row per person per kind) and the payment requests behind them.
+  `CREATE TABLE IF NOT EXISTS entitlements (user_id TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('fields','files')), unlimited INTEGER NOT NULL DEFAULT 1, payment_id TEXT, granted_at TEXT NOT NULL, PRIMARY KEY (user_id, kind))`,
+  `CREATE TABLE IF NOT EXISTS payments (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('fields','files')), amount INTEGER NOT NULL, currency TEXT NOT NULL, country TEXT, method TEXT NOT NULL, sender TEXT, txn_ref TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')), note TEXT, created_at TEXT NOT NULL, reviewed_at TEXT)`,
+  `CREATE INDEX IF NOT EXISTS payments_user_idx ON payments (user_id, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS payments_status_idx ON payments (status, created_at DESC)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS payments_txn_idx ON payments (method, txn_ref)`,
+  `CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`,
 ];
 
 let ready: Promise<D1Database> | undefined;
@@ -55,7 +68,20 @@ export function getDb(): Promise<D1Database> {
   if (!ready) {
     ready = db
       .batch(SCHEMA.map((sql) => db.prepare(sql)))
-      .then(() => db)
+      .then(async () => {
+        // Older versions kept the filled details in `documents`; copy them once into `field_saves`.
+        const name = "fields_from_documents";
+        const done = await db.prepare("SELECT name FROM migrations WHERE name = ?").bind(name).first();
+        if (!done) {
+          await db.batch([
+            db.prepare(
+              "INSERT OR IGNORE INTO field_saves (id, user_id, name, data, filled_count, created_at, updated_at) SELECT id, user_id, name, data, filled_count, created_at, updated_at FROM documents",
+            ),
+            db.prepare("INSERT OR IGNORE INTO migrations (name, applied_at) VALUES (?, ?)").bind(name, nowIso()),
+          ]);
+        }
+        return db;
+      })
       .catch((e) => {
         ready = undefined;
         throw e;

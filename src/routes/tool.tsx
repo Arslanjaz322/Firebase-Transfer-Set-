@@ -1,35 +1,44 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createFileRoute, Link, useBlocker, useNavigate } from "@tanstack/react-router";
-import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Check, CircleDot, Cloud, LayoutDashboard, Loader2, Pencil, Save } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArrowLeft, Check, ChevronDown, CircleDot, Cloud, FileText, LayoutDashboard, ListChecks, Loader2, Pencil, Save } from "lucide-react";
 import { toast } from "sonner";
 
 import { BrandMark } from "@/components/app/BrandMark";
+import { PaywallDialog } from "@/components/app/PaywallDialog";
 import { UserMenu } from "@/components/app/UserMenu";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { ApiRequestError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import {
-  canSaveAnotherFile,
   createFile,
+  createFileSave,
   errorMessage,
-  filesQuery,
+  FREE_FILE_SAVES,
   getFile,
+  getFileSave,
   MAX_FILES,
+  planQuery,
   renameFile,
   suggestFileName,
   updateFileContent,
+  updateFileSave,
   validateFileName,
+  type FileSavePayload,
+  type SaveKind,
 } from "@/lib/files";
 import { fillOnly, TOOL_SRC, waitForBridge, type PdtBridge, type ToolState } from "@/lib/tool-bridge";
 
-type ToolSearch = { file?: string; new?: boolean };
+type ToolSearch = { file?: string; filesave?: string; new?: boolean };
 
 export const Route = createFileRoute("/tool")({
   validateSearch: (s: Record<string, unknown>): ToolSearch => {
     const out: ToolSearch = {};
     if (typeof s["file"] === "string" && /^[0-9a-f-]{36}$/i.test(s["file"])) out.file = s["file"];
+    if (typeof s["filesave"] === "string" && /^[0-9a-f-]{36}$/i.test(s["filesave"])) out.filesave = s["filesave"];
     if (s["new"] === true || s["new"] === "true" || s["new"] === 1) out.new = true;
     return out;
   },
@@ -56,7 +65,11 @@ function ToolPage() {
 
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [bridge, setBridge] = useState<PdtBridge | null>(null);
-  const [file, setFile] = useState<FileMeta | null>(null);
+  const [file, setFile] = useState<FileMeta | null>(null); // the open "field save"
+  const [fileSave, setFileSave] = useState<FileMeta | null>(null); // the open "file save"
+  const [paywall, setPaywall] = useState<SaveKind | null>(null);
+  const [nameKind, setNameKind] = useState<SaveKind>("fields");
+  const { data: plan } = useQuery({ ...planQuery(), enabled: !!user });
   const [opening, setOpening] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -88,7 +101,7 @@ function ToolPage() {
   // Open a saved file / start a new one, once auth and the tool are ready.
   useEffect(() => {
     if (!bridge || loading) return;
-    const key = `${search.file ?? ""}|${search.new ? 1 : 0}|${user?.id ?? ""}`;
+    const key = `${search.file ?? ""}|${search.filesave ?? ""}|${search.new ? 1 : 0}|${user?.id ?? ""}`;
     if (handled.current === key) return;
     handled.current = key;
 
@@ -108,6 +121,38 @@ function ToolPage() {
           }
           bridge.setState((row.data ?? {}) as ToolState);
           setFile({ id: row.id, name: row.name });
+          setFileSave(null);
+          markClean();
+        })
+        .catch(() => toast.error("Couldn't open the file. Please try again."))
+        .finally(() => setOpening(false));
+      return;
+    }
+
+    if (search.filesave) {
+      if (!user) {
+        navigate({ to: "/auth", search: { redirect: `/tool?filesave=${search.filesave}` }, replace: true });
+        return;
+      }
+      if (fileSave?.id === search.filesave) return;
+      setOpening(true);
+      getFileSave(search.filesave)
+        .then((row) => {
+          if (!row) {
+            toast.error("That file could not be found in your account.");
+            navigate({ to: "/files", replace: true });
+            return;
+          }
+          bridge.setState({
+            v: 1,
+            form: row.form.form,
+            applied: row.form.applied,
+            shown: row.form.shown,
+            cats: row.cats,
+            doc: { v: 2, pages: row.pages },
+          } as ToolState);
+          setFileSave({ id: row.id, name: row.name });
+          setFile(null);
           markClean();
         })
         .catch(() => toast.error("Couldn't open the file. Please try again."))
@@ -118,13 +163,14 @@ function ToolPage() {
     if (search.new) {
       bridge.reset();
       setFile(null);
+      setFileSave(null);
       markClean();
       navigate({ to: "/tool", search: {}, replace: true });
-      handled.current = `||${user?.id ?? ""}`;
+      handled.current = `|||${user?.id ?? ""}`;
       return;
     }
     if (!file) markClean();
-  }, [bridge, loading, user, search.file, search.new, file, navigate, markClean]);
+  }, [bridge, loading, user, search.file, search.filesave, search.new, file, fileSave, navigate, markClean]);
 
   // Track unsaved changes.
   useEffect(() => {
@@ -140,18 +186,32 @@ function ToolPage() {
     };
   }, [bridge, snapshot]);
 
-  const save = useCallback(async () => {
+  const refreshAfterSave = useCallback(() => {
+    queryClient.invalidateQueries({ queryKey: ["files"] });
+    queryClient.invalidateQueries({ queryKey: ["filesaves"] });
+    queryClient.invalidateQueries({ queryKey: ["activity"] });
+    queryClient.invalidateQueries({ queryKey: ["plan"] });
+  }, [queryClient]);
+
+  /** Latest numbers from the server (falls back to the cached plan if the call fails). */
+  const freshPlan = useCallback(async () => {
+    try {
+      return await queryClient.fetchQuery({ ...planQuery(), staleTime: 0 });
+    } catch {
+      return plan;
+    }
+  }, [queryClient, plan]);
+
+  /** "Field save": only the filled-in details. Free for the first 10 saves. */
+  const saveFields = useCallback(async () => {
     if (!bridge || saving || !user) return;
     if (!file) {
-      try {
-        const files = await queryClient.fetchQuery(filesQuery());
-        if (!canSaveAnotherFile(files.length)) {
-          toast.error(`You can save up to ${MAX_FILES} files. Delete a file in My files to save a new one.`);
-          return;
-        }
-      } catch {
-        /* the database still enforces the limit */
+      const p = await freshPlan();
+      if (p && !p.fields.unlimited && p.fields.used >= p.fields.free) {
+        setPaywall("fields");
+        return;
       }
+      setNameKind("fields");
       setNameValue(suggestFileName(bridge.getState().form));
       setNameDialog("create");
       return;
@@ -160,16 +220,61 @@ function ToolPage() {
     try {
       await updateFileContent(file.id, JSON.parse(JSON.stringify(fillOnly(bridge.getState()))));
       markClean();
-      queryClient.invalidateQueries({ queryKey: ["files"] });
-      queryClient.invalidateQueries({ queryKey: ["activity"] });
-      toast.success("Saved to your account");
+      refreshAfterSave();
+      toast.success("Fields saved to your account");
     } catch (e) {
       console.error("[save]", e);
       toast.error(errorMessage(e, "Couldn't save. Please try again."));
     } finally {
       setSaving(false);
     }
-  }, [bridge, saving, user, file, markClean, queryClient]);
+  }, [bridge, saving, user, file, markClean, refreshAfterSave, freshPlan]);
+
+  /** The pages of the selected document category plus the details they were built from. */
+  const collectFile = useCallback((): FileSavePayload | null => {
+    if (!bridge) return null;
+    const fp = JSON.parse(JSON.stringify(bridge.filePayload())) as { cats: string[]; catNames: string[]; pages: unknown[] };
+    if (!fp.cats.length) {
+      toast.error("Select a Document Category first, then save the file.");
+      return null;
+    }
+    if (!fp.pages.length) {
+      toast.error("The selected category has no pages to save.");
+      return null;
+    }
+    const st = JSON.parse(JSON.stringify(bridge.getState())) as ToolState;
+    return { ...fp, form: st.form, applied: st.applied, shown: st.shown };
+  }, [bridge]);
+
+  /** "File save": the generated file of the chosen category. 1 free; the 2nd needs a payment, then no limit. */
+  const saveFile = useCallback(async () => {
+    if (!bridge || saving || !user) return;
+    const data = collectFile();
+    if (!data) return;
+    if (!fileSave) {
+      const p = await freshPlan();
+      if (p && !p.files.unlimited && p.files.used >= p.files.free) {
+        setPaywall("files");
+        return;
+      }
+      const base = suggestFileName(data.form);
+      setNameKind("files");
+      setNameValue(`${base} — ${data.catNames.join(", ")}`.slice(0, 120));
+      setNameDialog("create");
+      return;
+    }
+    setSaving(true);
+    try {
+      await updateFileSave(fileSave.id, data);
+      refreshAfterSave();
+      toast.success("File saved to your account");
+    } catch (e) {
+      console.error("[save]", e);
+      toast.error(errorMessage(e, "Couldn't save. Please try again."));
+    } finally {
+      setSaving(false);
+    }
+  }, [bridge, saving, user, fileSave, collectFile, refreshAfterSave, freshPlan]);
 
   async function submitName() {
     if (!bridge) return;
@@ -180,13 +285,29 @@ function ToolPage() {
     }
     setSaving(true);
     try {
-      if (nameDialog === "create") {
+      if (nameDialog === "create" && nameKind === "files") {
+        const data = collectFile();
+        if (!data) return;
+        const row = await createFileSave(nameValue, data);
+        setFileSave({ id: row.id, name: row.name });
+        handled.current = `|${row.id}|0|${user?.id ?? ""}`;
+        if (!file) {
+          try {
+            window.history.replaceState(window.history.state, "", `/tool?filesave=${row.id}`);
+          } catch {
+            /* the address bar is cosmetic */
+          }
+        } else {
+          handled.current = `${file.id}||0|${user?.id ?? ""}`;
+        }
+        toast.success("File saved to My files");
+      } else if (nameDialog === "create") {
         // Plain JSON copy: guarantees only simple, serializable values leave the tool's iframe.
         const payload = JSON.parse(JSON.stringify(fillOnly(bridge.getState()))) as ToolState;
         const row = await createFile(nameValue, payload);
         setFile({ id: row.id, name: row.name });
         markClean();
-        handled.current = `${row.id}|0|${user?.id ?? ""}`;
+        handled.current = `${row.id}||0|${user?.id ?? ""}`;
         // The file is already saved. Update the address bar without a router navigation, so no
         // route loader / server function runs and nothing there can turn a good save into an error.
         try {
@@ -194,18 +315,23 @@ function ToolPage() {
         } catch {
           /* the address bar is cosmetic */
         }
-        toast.success("Saved to My files");
+        toast.success("Fields saved to My files");
       } else if (file) {
         await renameFile(file.id, nameValue);
         setFile({ ...file, name: nameValue.trim() });
         toast.success("File renamed");
       }
       setNameDialog(null);
-      queryClient.invalidateQueries({ queryKey: ["files"] });
-      queryClient.invalidateQueries({ queryKey: ["activity"] });
+      refreshAfterSave();
     } catch (e) {
       console.error("[save]", e);
-      toast.error(errorMessage(e, "Couldn't save. Please try again."));
+      if (e instanceof ApiRequestError && e.code === "payment_required") {
+        setNameDialog(null);
+        setPaywall(e.kind ?? nameKind);
+        refreshAfterSave();
+      } else {
+        toast.error(errorMessage(e, "Couldn't save. Please try again."));
+      }
     } finally {
       setSaving(false);
     }
@@ -218,7 +344,7 @@ function ToolPage() {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
         e.preventDefault();
-        void save();
+        void saveFields();
       }
     };
     doc.addEventListener("keydown", onKey);
@@ -227,7 +353,7 @@ function ToolPage() {
       doc.removeEventListener("keydown", onKey);
       window.removeEventListener("keydown", onKey);
     };
-  }, [bridge, save, user]);
+  }, [bridge, saveFields, user]);
 
   useBlocker({
     shouldBlockFn: ({ next }) => {
@@ -242,7 +368,9 @@ function ToolPage() {
   ) : dirty ? (
     <span className="inline-flex items-center gap-1.5 text-warning"><CircleDot className="size-3.5" /> Unsaved changes</span>
   ) : file ? (
-    <span className="inline-flex items-center gap-1.5"><Check className="size-3.5 text-brand" /> Saved</span>
+    <span className="inline-flex items-center gap-1.5"><Check className="size-3.5 text-brand" /> Fields saved{fileSave ? " · file saved" : ""}</span>
+  ) : fileSave ? (
+    <span className="inline-flex items-center gap-1.5"><Check className="size-3.5 text-brand" /> File saved</span>
   ) : (
     <span>Not saved yet</span>
   );
@@ -274,7 +402,7 @@ function ToolPage() {
                 className="group flex max-w-full items-center gap-1.5 truncate text-left text-sm font-semibold disabled:cursor-default"
                 title={file ? "Rename file" : undefined}
               >
-                <span className="truncate">{file?.name ?? "New document"}</span>
+                <span className="truncate">{file?.name ?? fileSave?.name ?? "New document"}</span>
                 {file && <Pencil className="size-3 shrink-0 text-muted-foreground opacity-0 group-hover:opacity-100" />}
               </button>
               <div className="text-xs text-muted-foreground">{status}</div>
@@ -289,11 +417,38 @@ function ToolPage() {
 
         {user && (
           <>
-            <Button variant="ink" className="h-9 px-4" onClick={() => void save()} disabled={!bridge || saving || opening}>
-              {saving ? <Loader2 className="animate-spin" /> : <Save />}
-              <span className="hidden sm:inline">{file ? "Save" : "Save to my files"}</span>
-              <span className="sm:hidden">Save</span>
-            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ink" className="h-9 px-4" disabled={!bridge || saving || opening}>
+                  {saving ? <Loader2 className="animate-spin" /> : <Save />}
+                  <span>Save</span>
+                  <ChevronDown className="size-3.5 opacity-80" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-80">
+                <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">Choose what to save</DropdownMenuLabel>
+                <DropdownMenuItem className="items-start gap-3 py-2.5" onSelect={() => void saveFields()}>
+                  <ListChecks className="mt-0.5 size-4 shrink-0" />
+                  <span className="grid">
+                    <span className="font-semibold">Save fields</span>
+                    <span className="text-xs text-muted-foreground">
+                      Only the details you filled in.{" "}
+                      {plan ? (plan.fields.unlimited ? "Unlimited." : `${Math.min(plan.fields.used, plan.fields.free)} of ${plan.fields.free} free used.`) : `${MAX_FILES} free.`}
+                    </span>
+                  </span>
+                </DropdownMenuItem>
+                <DropdownMenuItem className="items-start gap-3 py-2.5" onSelect={() => void saveFile()}>
+                  <FileText className="mt-0.5 size-4 shrink-0" />
+                  <span className="grid">
+                    <span className="font-semibold">Save file</span>
+                    <span className="text-xs text-muted-foreground">
+                      The file of the selected category.{" "}
+                      {plan ? (plan.files.unlimited ? "Unlimited." : `${Math.min(plan.files.used, plan.files.free)} of ${plan.files.free} free used.`) : `${FREE_FILE_SAVES} free.`}
+                    </span>
+                  </span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
             <UserMenu />
           </>
         )}
@@ -325,10 +480,10 @@ function ToolPage() {
             }}
           >
             <DialogHeader>
-              <DialogTitle>{nameDialog === "rename" ? "Rename file" : "Save to My files"}</DialogTitle>
+              <DialogTitle>{nameDialog === "rename" ? "Rename file" : nameKind === "files" ? "Save file to My files" : "Save fields to My files"}</DialogTitle>
               <DialogDescription>
                 {nameDialog === "rename" ? "Choose a new name for this file." : (
-                  <span className="inline-flex items-center gap-1.5"><Cloud className="size-3.5" /> Saved privately to your account.</span>
+                  <span className="inline-flex items-center gap-1.5"><Cloud className="size-3.5" /> {nameKind === "files" ? "The pages of the selected category are saved privately to your account." : "Your filled-in details are saved privately to your account."}</span>
                 )}
               </DialogDescription>
             </DialogHeader>
@@ -349,6 +504,8 @@ function ToolPage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <PaywallDialog kind={paywall} plan={plan} onClose={() => setPaywall(null)} />
     </div>
   );
 }

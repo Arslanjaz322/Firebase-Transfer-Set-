@@ -21,11 +21,104 @@ export type ActivityItem = {
   created_at: string;
 };
 
+/** "Field save": the saved filled-in details. (The query key stays ["files"] so existing refreshes keep working.) */
 export const filesQuery = () =>
   queryOptions({
     queryKey: ["files"],
-    queryFn: (): Promise<FileSummary[]> => api<FileSummary[]>("files.list"),
+    queryFn: (): Promise<FileSummary[]> => api<FileSummary[]>("fields.list"),
   });
+
+/** "File save": the saved generated pages of a chosen category. */
+export type FileSaveSummary = {
+  id: string;
+  name: string;
+  cat_names: string;
+  page_count: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export const fileSavesQuery = () =>
+  queryOptions({
+    queryKey: ["filesaves"],
+    queryFn: (): Promise<FileSaveSummary[]> => api<FileSaveSummary[]>("filesaves.list"),
+  });
+
+export type SaveKind = "fields" | "files";
+export type KindPlan = {
+  used: number;
+  free: number;
+  unlimited: boolean;
+  canPay: boolean;
+  pending: boolean;
+  price: { amount: number; currency: string } | null;
+};
+export type PayMethodInfo = { id: "easypaisa" | "jazzcash" | "bank"; label: string; account: string };
+export type Plan = {
+  country: string | null;
+  fields: KindPlan;
+  files: KindPlan;
+  payInfo: { accountName: string; methods: PayMethodInfo[]; note: string } | null;
+};
+
+export const planQuery = () =>
+  queryOptions({
+    queryKey: ["plan"],
+    queryFn: (): Promise<Plan> => api<Plan>("plan.get"),
+  });
+
+export type PaymentRow = {
+  id: string;
+  kind: SaveKind;
+  amount: number;
+  currency: string;
+  method: string;
+  txn_ref: string;
+  status: "pending" | "approved" | "rejected";
+  note: string | null;
+  created_at: string;
+  reviewed_at: string | null;
+};
+
+export async function createPayment(input: { kind: SaveKind; method: string; txn_ref: string; sender: string }) {
+  return api<{ id: string; status: "pending" }>("payments.create", input);
+}
+
+export type FileSaveRow = {
+  id: string;
+  name: string;
+  cat_names: string;
+  page_count: number;
+  updated_at: string;
+  cats: string[];
+  form: { form?: Record<string, string>; applied?: Record<string, string>; shown?: string[] };
+  pages: unknown[];
+};
+
+export type FileSavePayload = {
+  cats: string[];
+  catNames: string[];
+  pages: unknown[];
+  form?: Record<string, string> | undefined;
+  applied?: Record<string, string> | undefined;
+  shown?: string[] | undefined;
+};
+
+export async function getFileSave(id: string) {
+  return api<FileSaveRow | null>("filesaves.get", { id });
+}
+export async function createFileSave(name: string, data: FileSavePayload) {
+  return api<{ id: string; name: string }>("filesaves.create", { name: name.trim(), data });
+}
+export async function updateFileSave(id: string, data: FileSavePayload) {
+  await api("filesaves.update", { id, data });
+}
+export async function renameFileSave(id: string, name: string) {
+  await api("filesaves.rename", { id, name: name.trim() });
+}
+export async function deleteFileSave(id: string) {
+  await api("filesaves.delete", { id });
+}
 
 export const activityQuery = (limit = 200) =>
   queryOptions({
@@ -42,23 +135,23 @@ export const profileQuery = (userId: string) =>
   });
 
 export async function getFile(id: string) {
-  return api<{ id: string; name: string; data: unknown; filled_count: number; updated_at: string } | null>("files.get", { id });
+  return api<{ id: string; name: string; data: unknown; filled_count: number; updated_at: string } | null>("fields.get", { id });
 }
 
 export async function createFile(name: string, data: unknown) {
-  return api<{ id: string; name: string }>("files.create", { name: name.trim(), data });
+  return api<{ id: string; name: string }>("fields.create", { name: name.trim(), data });
 }
 
 export async function updateFileContent(id: string, data: unknown) {
-  await api("files.update", { id, data });
+  await api("fields.update", { id, data });
 }
 
 export async function renameFile(id: string, name: string) {
-  await api("files.rename", { id, name: name.trim() });
+  await api("fields.rename", { id, name: name.trim() });
 }
 
 export async function deleteFile(id: string) {
-  await api("files.delete", { id });
+  await api("fields.delete", { id });
 }
 
 export async function updateProfileName(_userId: string, fullName: string) {
@@ -88,16 +181,18 @@ export const ACTION_LABEL: Record<ActivityItem["action"], string> = {
   deleted: "Deleted",
 };
 
-/** Each account can keep this many saved files (also enforced by the database). */
+/** Free Field saves per account (also enforced by the server). After this a payment unlocks unlimited. */
 export const MAX_FILES = 10;
+/** Free File saves per account. The 2nd needs a payment; after paying there is no limit. */
+export const FREE_FILE_SAVES = 1;
 
 /** "3 details filled" — files keep only the filled-in details, never the generated pages. */
 export function filledLabel(n: number) {
   return `${n} detail${n === 1 ? "" : "s"} filled`;
 }
 
-export function canSaveAnotherFile(count: number) {
-  return count < MAX_FILES;
+export function canSaveAnotherFile(count: number, unlimited = false) {
+  return unlimited || count < MAX_FILES;
 }
 
 export function errorMessage(e: unknown, fallback: string) {

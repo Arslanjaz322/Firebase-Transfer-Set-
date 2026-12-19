@@ -76,12 +76,12 @@ export const adminOverview = createServerFn({ method: "GET" }).handler(async () 
     db
       .prepare(
         `SELECT p.id, p.email, p.full_name, p.avatar_url, p.created_at AS joined_at, p.last_sign_in_at,
-                (SELECT COUNT(*) FROM documents d WHERE d.user_id = p.id) AS file_count,
+                ((SELECT COUNT(*) FROM field_saves d WHERE d.user_id = p.id) + (SELECT COUNT(*) FROM file_saves g WHERE g.user_id = p.id)) AS file_count,
                 (SELECT MAX(a.created_at) FROM activity_log a WHERE a.user_id = p.id) AS last_activity_at
            FROM profiles p ORDER BY p.created_at DESC`,
       )
       .all<AdminUser>(),
-    db.prepare("SELECT COUNT(*) AS c FROM documents").first<{ c: number }>(),
+    Promise.all([db.prepare("SELECT COUNT(*) AS c FROM field_saves").first<{ c: number }>(), db.prepare("SELECT COUNT(*) AS c FROM file_saves").first<{ c: number }>()]).then(([a, g]) => ({ c: (a?.c ?? 0) + (g?.c ?? 0) })),
     db.prepare("SELECT id, user_id, document_name, action, created_at FROM activity_log ORDER BY created_at DESC LIMIT 30").all<AdminActivity>(),
     db.prepare("SELECT COUNT(*) AS c FROM activity_log WHERE created_at >= ?").bind(weekAgo).first<{ c: number }>(),
   ]);
@@ -98,3 +98,66 @@ export const adminOverview = createServerFn({ method: "GET" }).handler(async () 
     recent: recent.results.map((a) => ({ ...a, who: nameOf.get(a.user_id) ?? "Removed user" })),
   };
 });
+
+export type AdminPayment = {
+  id: string;
+  user_id: string;
+  who: string;
+  kind: "fields" | "files";
+  amount: number;
+  currency: string;
+  country: string | null;
+  method: string;
+  sender: string | null;
+  txn_ref: string;
+  status: "pending" | "approved" | "rejected";
+  note: string | null;
+  created_at: string;
+  reviewed_at: string | null;
+};
+
+/** Payment requests people have sent (newest first, waiting ones on top). */
+export const adminPayments = createServerFn({ method: "GET" }).handler(async (): Promise<AdminPayment[]> => {
+  if (!(await requestIsAdmin())) throw new Error("Unauthorized");
+  const { getDb } = await import("./db.server");
+  const db = await getDb();
+  const { results } = await db
+    .prepare(
+      `SELECT pay.id, pay.user_id, COALESCE(p.full_name, p.email, 'Unknown user') AS who, pay.kind, pay.amount, pay.currency, pay.country,
+              pay.method, pay.sender, pay.txn_ref, pay.status, pay.note, pay.created_at, pay.reviewed_at
+         FROM payments pay LEFT JOIN profiles p ON p.id = pay.user_id
+        ORDER BY (pay.status = 'pending') DESC, pay.created_at DESC LIMIT 200`,
+    )
+    .all<AdminPayment>();
+  return results;
+});
+
+/** Approve (unlocks unlimited saves for that option) or reject a payment request. */
+export const adminReviewPayment = createServerFn({ method: "POST" })
+  .inputValidator((d) =>
+    z.object({ id: z.string().min(1).max(64), decision: z.enum(["approve", "reject"]), note: z.string().max(300).optional() }).parse(d),
+  )
+  .handler(async ({ data }) => {
+    if (!(await requestIsAdmin())) throw new Error("Unauthorized");
+    const { getDb, nowIso } = await import("./db.server");
+    const db = await getDb();
+    const pay = await db
+      .prepare("SELECT id, user_id, kind, status FROM payments WHERE id = ?")
+      .bind(data.id)
+      .first<{ id: string; user_id: string; kind: string; status: string }>();
+    if (!pay) return { ok: false as const, error: "Payment not found." };
+    if (pay.status !== "pending") return { ok: false as const, error: "This payment was already reviewed." };
+    const now = nowIso();
+    const note = data.note?.trim() || null;
+    if (data.decision === "approve") {
+      await db.batch([
+        db.prepare("UPDATE payments SET status = 'approved', note = ?, reviewed_at = ? WHERE id = ? AND status = 'pending'").bind(note, now, pay.id),
+        db
+          .prepare("INSERT OR REPLACE INTO entitlements (user_id, kind, unlimited, payment_id, granted_at) VALUES (?, ?, 1, ?, ?)")
+          .bind(pay.user_id, pay.kind, pay.id, now),
+      ]);
+    } else {
+      await db.prepare("UPDATE payments SET status = 'rejected', note = ?, reviewed_at = ? WHERE id = ? AND status = 'pending'").bind(note, now, pay.id).run();
+    }
+    return { ok: true as const };
+  });

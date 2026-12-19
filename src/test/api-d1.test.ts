@@ -32,16 +32,16 @@ async function token(uid: string, extra: Record<string, unknown> = {}, aud = PRO
   return `${head}.${body}.${b64u(sig)}`;
 }
 
-async function call(tok: string | null, payload: Record<string, unknown>) {
+async function call(tok: string | null, payload: Record<string, unknown>, country?: string) {
   const handlers = (Route.options as unknown as { server: { handlers: { POST: (c: { request: Request }) => Promise<Response> } } }).server.handlers;
   const res = await handlers.POST({
     request: new Request("http://x/api/app", {
       method: "POST",
-      headers: { "content-type": "application/json", ...(tok ? { authorization: `Bearer ${tok}` } : {}) },
+      headers: { "content-type": "application/json", ...(tok ? { authorization: `Bearer ${tok}` } : {}), ...(country ? { "cf-ipcountry": country } : {}) },
       body: JSON.stringify(payload),
     }),
   });
-  return { status: res.status, body: (await res.json()) as { data?: any; error?: string } };
+  return { status: res.status, body: (await res.json()) as { data?: any; error?: string; code?: string; kind?: string } };
 }
 
 beforeAll(async () => {
@@ -121,12 +121,14 @@ describe("data API on D1", () => {
     expect((await call(b, { action: "files.list" })).body.data).toHaveLength(0);
   });
 
-  it("allows at most 10 files, a valid name and a sane size", async () => {
+  it("allows 10 free field saves, then asks for a payment; names and sizes are checked", async () => {
     const t = await token("limit");
-    for (let i = 0; i < 10; i++) expect((await call(t, { action: "files.create", name: `F${i}`, data: {} })).status).toBe(200);
-    const over = await call(t, { action: "files.create", name: "one more", data: {} });
-    expect(over.status).toBe(400);
-    expect(over.body.error).toMatch(/up to 10 files/);
+    for (let i = 0; i < 10; i++) expect((await call(t, { action: "fields.create", name: `F${i}`, data: {} })).status).toBe(200);
+    const over = await call(t, { action: "fields.create", name: "one more", data: {} });
+    expect(over.status).toBe(402);
+    expect(over.body.code).toBe("payment_required");
+    expect(over.body.kind).toBe("fields");
+    expect(over.body.error).toMatch(/10 free field saves/);
     expect((await call(await token("names"), { action: "files.create", name: "   ", data: {} })).status).toBe(400);
     expect((await call(await token("names"), { action: "files.create", name: "x".repeat(121), data: {} })).status).toBe(400);
     expect((await call(await token("names"), { action: "files.create", name: "big", data: { form: { a: "x".repeat(1_600_000) } } })).status).toBe(400);
@@ -137,5 +139,94 @@ describe("data API on D1", () => {
     expect((await call(t, { action: "profile.get" })).body.data).toMatchObject({ id: "prof", email: "prof@example.com", full_name: "User prof" });
     await call(t, { action: "profile.setName", name: "Ali Khan" });
     expect((await call(t, { action: "profile.get" })).body.data.full_name).toBe("Ali Khan");
+  });
+
+  describe("file saves and payments", () => {
+    const pages = [{ pid: "p1", cats: "open", html: "<p>Hello</p>" }, { pid: "p2", cats: "open", html: "<p>World</p>" }];
+    const data = { cats: ["open"], catNames: ["Open Transfer"], pages, form: { plot_no: "12" }, shown: [] };
+
+    it("keeps file saves separate from field saves and round-trips the pages", async () => {
+      const t = await token("fs1");
+      const created = await call(t, { action: "filesaves.create", name: " Plot 12 · Open ", data });
+      expect(created.status).toBe(200);
+      const id = created.body.data.id as string;
+      expect((await call(t, { action: "fields.list" })).body.data).toHaveLength(0);
+
+      const list = (await call(t, { action: "filesaves.list" })).body.data;
+      expect(list).toHaveLength(1);
+      expect(list[0]).toMatchObject({ name: "Plot 12 · Open", cat_names: "Open Transfer", page_count: 2 });
+
+      const opened = (await call(t, { action: "filesaves.get", id })).body.data;
+      expect(opened.pages).toEqual(pages);
+      expect(opened.cats).toEqual(["open"]);
+      expect(opened.form.form).toEqual({ plot_no: "12" });
+
+      // saving the same file again is not a new save, so it is allowed
+      const more = { ...data, pages: [...pages, { pid: "p3", cats: "open", html: "<p>!</p>" }] };
+      expect((await call(t, { action: "filesaves.update", id, data: more })).status).toBe(200);
+      expect((await call(t, { action: "filesaves.get", id })).body.data.pages).toHaveLength(3);
+      expect((await call(t, { action: "filesaves.rename", id, name: "Renamed" })).status).toBe(200);
+
+      expect((await call(t, { action: "filesaves.delete", id })).status).toBe(200);
+      expect((await call(t, { action: "filesaves.list" })).body.data).toHaveLength(0);
+      expect((await call(t, { action: "filesaves.get", id })).body.data).toBeNull();
+    });
+
+    it("rejects a file save without a category or pages, and keeps files private", async () => {
+      const a = await token("fs2");
+      expect((await call(a, { action: "filesaves.create", name: "x", data: { ...data, cats: [] } })).status).toBe(400);
+      expect((await call(a, { action: "filesaves.create", name: "x", data: { ...data, pages: [] } })).status).toBe(400);
+      const id = (await call(a, { action: "filesaves.create", name: "mine", data })).body.data.id as string;
+      const b = await token("fs3");
+      expect((await call(b, { action: "filesaves.get", id })).body.data).toBeNull();
+      expect((await call(b, { action: "filesaves.update", id, data })).status).toBe(404);
+      await call(b, { action: "filesaves.delete", id });
+      expect((await call(a, { action: "filesaves.list" })).body.data).toHaveLength(1);
+    });
+
+    it("gives 1 free file save; the 2nd needs a payment (Pakistan), then there is no limit", async () => {
+      process.env["PAY_EASYPAISA_NUMBER"] = "0300-0000000";
+      const t = await token("pay1");
+      expect((await call(t, { action: "filesaves.create", name: "first", data })).status).toBe(200);
+
+      const blocked = await call(t, { action: "filesaves.create", name: "second", data });
+      expect(blocked.status).toBe(402);
+      expect(blocked.body).toMatchObject({ code: "payment_required", kind: "files" });
+
+      const plan = (await call(t, { action: "plan.get" }, "PK")).body.data;
+      expect(plan.files).toMatchObject({ used: 1, free: 1, unlimited: false, canPay: true });
+      expect(plan.payInfo.methods[0]).toMatchObject({ id: "easypaisa" });
+      expect((await call(t, { action: "plan.get" }, "US")).body.data.files.canPay).toBe(false);
+      expect((await call(t, { action: "plan.get" }, "US")).body.data.payInfo).toBeNull();
+
+      // outside Pakistan, and for field saves, paying is not connected yet
+      const pay = { action: "payments.create", kind: "files", method: "easypaisa", txn_ref: "TID12345", sender: "03001234567" };
+      expect((await call(t, pay, "US")).status).toBe(403);
+      expect((await call(t, { ...pay, kind: "fields" }, "PK")).body.code).toBe("payment_unavailable");
+      expect((await call(t, { ...pay, method: "paypal" }, "PK")).status).toBe(400);
+      expect((await call(t, { ...pay, txn_ref: "x" }, "PK")).status).toBe(400);
+
+      const sent = await call(t, pay, "PK");
+      expect(sent.status).toBe(200);
+      expect(sent.body.data.status).toBe("pending");
+      expect((await call(t, { ...pay, txn_ref: "OTHER9999" }, "PK")).body.code).toBe("payment_pending");
+      expect((await call(await token("pay2"), pay, "PK")).status).toBe(409); // same transaction ID can't be reused
+      expect((await call(t, { action: "plan.get" }, "PK")).body.data.files.pending).toBe(true);
+      expect((await call(t, { action: "payments.list" })).body.data[0]).toMatchObject({ kind: "files", amount: 500, currency: "PKR", status: "pending" });
+
+      // still locked until the owner approves
+      expect((await call(t, { action: "filesaves.create", name: "second", data })).status).toBe(402);
+
+      // owner approval = payment approved + an unlimited unlock for this option
+      const db = (globalThis as Record<string, any>)["__env__"].DB;
+      await db.batch([
+        db.prepare("UPDATE payments SET status = 'approved' WHERE user_id = ?").bind("pay1"),
+        db.prepare("INSERT OR REPLACE INTO entitlements (user_id, kind, unlimited, payment_id, granted_at) VALUES (?, 'files', 1, 'x', ?)").bind("pay1", new Date().toISOString()),
+      ]);
+      for (let i = 0; i < 3; i++) expect((await call(t, { action: "filesaves.create", name: `more ${i}`, data })).status).toBe(200);
+      expect((await call(t, { action: "plan.get" }, "PK")).body.data.files).toMatchObject({ unlimited: true, used: 4 });
+      // the field-save limit is separate and unaffected
+      expect((await call(t, { action: "plan.get" }, "PK")).body.data.fields.unlimited).toBe(false);
+    });
   });
 });

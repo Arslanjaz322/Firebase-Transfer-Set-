@@ -1,23 +1,49 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { getDb, nowIso, type D1Database } from "@/lib/db.server";
+import { bigTextStatements, getDb, nowIso, readBigText, type D1Database } from "@/lib/db.server";
 import { verifyFirebaseToken, type FirebaseUser } from "@/lib/firebase-verify.server";
+import {
+  canPay,
+  FREE_LIMITS,
+  getPlan,
+  isKind,
+  isUnlimited,
+  mayAddSave,
+  PAYMENT_METHODS,
+  payInstructions,
+  priceFor,
+  type Kind,
+} from "@/lib/plans.server";
 
 /**
  * The signed-in user's data (files, activity, profile) lives in Cloudflare D1.
  * Every call carries the Firebase ID token; we verify it here and only ever touch that user's own rows.
  * Plain JSON in, plain JSON out.
  */
-const MAX_FILES = 10;
 const MAX_DATA_CHARS = 1_500_000;
+const MAX_PAGES_CHARS = 8_000_000;
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 
 class ApiError extends Error {
-  constructor(message: string, public status = 400) {
+  constructor(
+    message: string,
+    public status = 400,
+    public code?: string,
+    public extra: Record<string, unknown> = {},
+  ) {
     super(message);
   }
+}
+
+/** The person has used their free saves of this kind; a payment unlocks more. */
+function paymentRequired(kind: Kind) {
+  const msg =
+    kind === "files"
+      ? `Your free file save is used. Make a payment to save more files (no limit after payment).`
+      : `You have used your ${FREE_LIMITS.fields} free field saves. Make a payment to save unlimited fields.`;
+  return new ApiError(msg, 402, "payment_required", { kind });
 }
 
 type Body = Record<string, unknown>;
@@ -66,19 +92,19 @@ function logActivity(db: D1Database, userId: string, docId: string | null, docNa
     .bind(crypto.randomUUID(), userId, docId, docName, action, details, nowIso());
 }
 
-async function handle(db: D1Database, user: FirebaseUser, b: Body): Promise<unknown> {
-  const uid = user.uid;
-  switch (b["action"]) {
-    case "files.list": {
+/* ---------- Field save: only the filled-in details ---------- */
+async function fieldsAction(db: D1Database, uid: string, action: string, b: Body): Promise<unknown> {
+  switch (action) {
+    case "list": {
       const { results } = await db
-        .prepare("SELECT id, name, filled_count, created_at, updated_at FROM documents WHERE user_id = ? ORDER BY updated_at DESC")
+        .prepare("SELECT id, name, filled_count, created_at, updated_at FROM field_saves WHERE user_id = ? ORDER BY updated_at DESC")
         .bind(uid)
         .all();
       return results;
     }
-    case "files.get": {
+    case "get": {
       const row = await db
-        .prepare("SELECT id, name, data, filled_count, updated_at FROM documents WHERE id = ? AND user_id = ?")
+        .prepare("SELECT id, name, data, filled_count, updated_at FROM field_saves WHERE id = ? AND user_id = ?")
         .bind(str(b["id"], 64), uid)
         .first<{ id: string; name: string; data: string; filled_count: number; updated_at: string }>();
       if (!row) return null;
@@ -90,53 +116,230 @@ async function handle(db: D1Database, user: FirebaseUser, b: Body): Promise<unkn
       }
       return { ...row, data };
     }
-    case "files.create": {
+    case "create": {
       const name = cleanName(b["name"]);
       const { text, filled } = cleanData(b["data"]);
-      const count = await db.prepare("SELECT COUNT(*) AS c FROM documents WHERE user_id = ?").bind(uid).first<{ c: number }>();
-      if ((count?.c ?? 0) >= MAX_FILES) throw new ApiError(`You can save up to ${MAX_FILES} files. Delete a file to save a new one.`);
+      if (!(await mayAddSave(db, uid, "fields"))) throw paymentRequired("fields");
       const id = crypto.randomUUID();
       const now = nowIso();
       await db.batch([
         db
-          .prepare("INSERT INTO documents (id, user_id, name, data, filled_count, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+          .prepare("INSERT INTO field_saves (id, user_id, name, data, filled_count, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
           .bind(id, uid, name, text, filled, now, now),
         logActivity(db, uid, id, name, "created"),
       ]);
       return { id, name };
     }
-    case "files.update": {
+    case "update": {
       const id = str(b["id"], 64);
       const { text, filled } = cleanData(b["data"]);
       const cur = await db
-        .prepare("SELECT name, data FROM documents WHERE id = ? AND user_id = ?")
+        .prepare("SELECT name, data FROM field_saves WHERE id = ? AND user_id = ?")
         .bind(id, uid)
         .first<{ name: string; data: string }>();
       if (!cur) throw new ApiError("That file could not be found in your account.", 404);
-      const stmts = [db.prepare("UPDATE documents SET data = ?, filled_count = ?, updated_at = ? WHERE id = ? AND user_id = ?").bind(text, filled, nowIso(), id, uid)];
+      const stmts = [db.prepare("UPDATE field_saves SET data = ?, filled_count = ?, updated_at = ? WHERE id = ? AND user_id = ?").bind(text, filled, nowIso(), id, uid)];
       if (cur.data !== text) stmts.push(logActivity(db, uid, id, cur.name, "saved"));
       await db.batch(stmts);
       return { ok: true };
     }
-    case "files.rename": {
+    case "rename": {
       const id = str(b["id"], 64);
       const name = cleanName(b["name"]);
-      const cur = await db.prepare("SELECT name FROM documents WHERE id = ? AND user_id = ?").bind(id, uid).first<{ name: string }>();
+      const cur = await db.prepare("SELECT name FROM field_saves WHERE id = ? AND user_id = ?").bind(id, uid).first<{ name: string }>();
       if (!cur) throw new ApiError("That file could not be found in your account.", 404);
-      const stmts = [db.prepare("UPDATE documents SET name = ?, updated_at = ? WHERE id = ? AND user_id = ?").bind(name, nowIso(), id, uid)];
+      const stmts = [db.prepare("UPDATE field_saves SET name = ?, updated_at = ? WHERE id = ? AND user_id = ?").bind(name, nowIso(), id, uid)];
       if (cur.name !== name) stmts.push(logActivity(db, uid, id, name, "renamed", `Renamed from "${cur.name}"`));
       await db.batch(stmts);
       return { ok: true };
     }
-    case "files.delete": {
+    case "delete": {
       const id = str(b["id"], 64);
-      const cur = await db.prepare("SELECT name FROM documents WHERE id = ? AND user_id = ?").bind(id, uid).first<{ name: string }>();
+      const cur = await db.prepare("SELECT name FROM field_saves WHERE id = ? AND user_id = ?").bind(id, uid).first<{ name: string }>();
       if (!cur) return { ok: true };
       await db.batch([
-        db.prepare("DELETE FROM documents WHERE id = ? AND user_id = ?").bind(id, uid),
+        db.prepare("DELETE FROM field_saves WHERE id = ? AND user_id = ?").bind(id, uid),
         logActivity(db, uid, id, cur.name, "deleted"),
       ]);
       return { ok: true };
+    }
+    default:
+      throw new ApiError("Unknown request.");
+  }
+}
+
+/* ---------- File save: the generated pages of the chosen category ---------- */
+const FILE_DETAIL = "File save";
+const pagesKey = (id: string) => `filepages:${id}`;
+
+function cleanFile(v: unknown) {
+  const o = v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+  const pages = o["pages"];
+  if (!Array.isArray(pages) || !pages.length) throw new ApiError("There are no pages to save. Select a document category that has pages.");
+  if (pages.length > 300 || pages.some((p) => !p || typeof p !== "object" || Array.isArray(p))) throw new ApiError("The pages could not be saved.");
+  const pagesText = JSON.stringify(pages);
+  if (pagesText.length > MAX_PAGES_CHARS) throw new ApiError("File is too large to save (over 8 MB).");
+
+  const catsRaw = Array.isArray(o["cats"]) ? (o["cats"] as unknown[]) : [];
+  const cats = catsRaw.filter((c): c is string => typeof c === "string").map((c) => c.slice(0, 64)).slice(0, 100);
+  if (!cats.length) throw new ApiError("Select a document category first.");
+  const namesRaw = Array.isArray(o["catNames"]) ? (o["catNames"] as unknown[]) : [];
+  const catNames = namesRaw.filter((c): c is string => typeof c === "string").map((c) => c.slice(0, 80)).slice(0, 100).join(", ").slice(0, 400);
+
+  const snap: Record<string, unknown> = {};
+  for (const k of ["form", "applied", "shown"]) if (o[k] !== undefined) snap[k] = o[k];
+  const formText = JSON.stringify(snap);
+  if (formText.length > MAX_DATA_CHARS) throw new ApiError("File is too large to save (over 1.5 MB).");
+  return { pagesText, cats: JSON.stringify(cats), catNames, formText, pageCount: pages.length };
+}
+
+async function filesAction(db: D1Database, uid: string, action: string, b: Body): Promise<unknown> {
+  switch (action) {
+    case "list": {
+      const { results } = await db
+        .prepare("SELECT id, name, cat_names, page_count, created_at, updated_at FROM file_saves WHERE user_id = ? ORDER BY updated_at DESC")
+        .bind(uid)
+        .all();
+      return results;
+    }
+    case "get": {
+      const row = await db
+        .prepare("SELECT id, name, cats, cat_names, form, page_count, updated_at FROM file_saves WHERE id = ? AND user_id = ?")
+        .bind(str(b["id"], 64), uid)
+        .first<{ id: string; name: string; cats: string; cat_names: string; form: string; page_count: number; updated_at: string }>();
+      if (!row) return null;
+      const parse = <T>(t: string, fb: T): T => {
+        try {
+          return JSON.parse(t) as T;
+        } catch {
+          return fb;
+        }
+      };
+      const pages = parse<unknown[]>(await readBigText(db, pagesKey(row.id), "[]"), []);
+      return {
+        id: row.id,
+        name: row.name,
+        cat_names: row.cat_names,
+        page_count: row.page_count,
+        updated_at: row.updated_at,
+        cats: parse<string[]>(row.cats, []),
+        form: parse<Record<string, unknown>>(row.form, {}),
+        pages,
+      };
+    }
+    case "create": {
+      const name = cleanName(b["name"]);
+      const f = cleanFile(b["data"]);
+      if (!(await mayAddSave(db, uid, "files"))) throw paymentRequired("files");
+      const id = crypto.randomUUID();
+      const now = nowIso();
+      await db.batch([
+        db
+          .prepare("INSERT INTO file_saves (id, user_id, name, cats, cat_names, form, page_count, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+          .bind(id, uid, name, f.cats, f.catNames, f.formText, f.pageCount, now, now),
+        ...bigTextStatements(db, pagesKey(id), f.pagesText),
+        logActivity(db, uid, id, name, "created", FILE_DETAIL),
+      ]);
+      return { id, name };
+    }
+    case "update": {
+      const id = str(b["id"], 64);
+      const f = cleanFile(b["data"]);
+      const cur = await db.prepare("SELECT name FROM file_saves WHERE id = ? AND user_id = ?").bind(id, uid).first<{ name: string }>();
+      if (!cur) throw new ApiError("That file could not be found in your account.", 404);
+      await db.batch([
+        db
+          .prepare("UPDATE file_saves SET cats = ?, cat_names = ?, form = ?, page_count = ?, updated_at = ? WHERE id = ? AND user_id = ?")
+          .bind(f.cats, f.catNames, f.formText, f.pageCount, nowIso(), id, uid),
+        ...bigTextStatements(db, pagesKey(id), f.pagesText),
+        logActivity(db, uid, id, cur.name, "saved", FILE_DETAIL),
+      ]);
+      return { ok: true };
+    }
+    case "rename": {
+      const id = str(b["id"], 64);
+      const name = cleanName(b["name"]);
+      const cur = await db.prepare("SELECT name FROM file_saves WHERE id = ? AND user_id = ?").bind(id, uid).first<{ name: string }>();
+      if (!cur) throw new ApiError("That file could not be found in your account.", 404);
+      const stmts = [db.prepare("UPDATE file_saves SET name = ?, updated_at = ? WHERE id = ? AND user_id = ?").bind(name, nowIso(), id, uid)];
+      if (cur.name !== name) stmts.push(logActivity(db, uid, id, name, "renamed", `Renamed from "${cur.name}" · ${FILE_DETAIL}`));
+      await db.batch(stmts);
+      return { ok: true };
+    }
+    case "delete": {
+      const id = str(b["id"], 64);
+      const cur = await db.prepare("SELECT name FROM file_saves WHERE id = ? AND user_id = ?").bind(id, uid).first<{ name: string }>();
+      if (!cur) return { ok: true };
+      await db.batch([
+        db.prepare("DELETE FROM file_saves WHERE id = ? AND user_id = ?").bind(id, uid),
+        db.prepare("DELETE FROM kv_chunks WHERE key = ?").bind(pagesKey(id)),
+        logActivity(db, uid, id, cur.name, "deleted", FILE_DETAIL),
+      ]);
+      return { ok: true };
+    }
+    default:
+      throw new ApiError("Unknown request.");
+  }
+}
+
+/* ---------- Payments ---------- */
+async function createPayment(db: D1Database, uid: string, country: string | null, b: Body) {
+  const kind = b["kind"];
+  if (!isKind(kind)) throw new ApiError("Unknown payment option.");
+  if (!canPay(kind, country)) {
+    throw new ApiError("Payments for this option aren't available in your country yet.", 403, "payment_unavailable", { kind });
+  }
+  if (await isUnlimited(db, uid, kind)) throw new ApiError("You have already unlocked unlimited saves for this option.");
+
+  const method = str(b["method"], 20);
+  if (!(PAYMENT_METHODS as readonly string[]).includes(method) || !payInstructions().methods.some((m) => m.id === method)) {
+    throw new ApiError("Please choose one of the available payment methods.");
+  }
+  const txn = str(b["txn_ref"], 64).trim().toUpperCase();
+  if (!/^[A-Z0-9][A-Z0-9 _-]{3,63}$/.test(txn)) throw new ApiError("Enter the transaction ID from your payment confirmation message.");
+  const sender = str(b["sender"], 40).trim();
+
+  const pending = await db
+    .prepare("SELECT id FROM payments WHERE user_id = ? AND kind = ? AND status = 'pending'")
+    .bind(uid, kind)
+    .first();
+  if (pending) throw new ApiError("You already have a payment waiting for review.", 409, "payment_pending", { kind });
+
+  const price = priceFor(kind);
+  if (!price) throw new ApiError("Payments for this option aren't available yet.", 403, "payment_unavailable", { kind });
+  const id = crypto.randomUUID();
+  try {
+    await db
+      .prepare("INSERT INTO payments (id, user_id, kind, amount, currency, country, method, sender, txn_ref, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)")
+      .bind(id, uid, kind, price.amount, price.currency, country, method, sender || null, txn, nowIso())
+      .run();
+  } catch (e) {
+    if (e instanceof Error && /UNIQUE/i.test(e.message)) throw new ApiError("This transaction ID was already submitted.", 409);
+    throw e;
+  }
+  return { id, status: "pending" as const };
+}
+
+async function handle(db: D1Database, user: FirebaseUser, b: Body, country: string | null): Promise<unknown> {
+  const uid = user.uid;
+  const action = typeof b["action"] === "string" ? (b["action"] as string) : "";
+  const [group, op = ""] = action.split(".");
+
+  // "files.*" is the old name of the Field save actions and keeps working.
+  if (group === "fields" || group === "files") return fieldsAction(db, uid, op, b);
+  if (group === "filesaves") return filesAction(db, uid, op, b);
+
+  switch (action) {
+    case "plan.get":
+      return getPlan(db, uid, country);
+    case "payments.create":
+      return createPayment(db, uid, country, b);
+    case "payments.list": {
+      const { results } = await db
+        .prepare("SELECT id, kind, amount, currency, method, txn_ref, status, note, created_at, reviewed_at FROM payments WHERE user_id = ? ORDER BY created_at DESC LIMIT 50")
+        .bind(uid)
+        .all();
+      return results;
     }
     case "activity.list": {
       const limit = Math.min(Math.max(Number(b["limit"]) || 200, 1), 500);
@@ -179,9 +382,11 @@ export const Route = createFileRoute("/api/app")({
           }
           const db = await getDb();
           await ensureProfile(db, user);
-          return json({ data: await handle(db, user, body) });
+          // Cloudflare tells us which country the request comes from.
+          const country = (request.headers.get("cf-ipcountry") ?? "").trim().toUpperCase().slice(0, 2) || null;
+          return json({ data: await handle(db, user, body, country === "XX" || country === "T1" ? null : country) });
         } catch (e) {
-          if (e instanceof ApiError) return json({ error: e.message }, e.status);
+          if (e instanceof ApiError) return json({ error: e.message, code: e.code, ...e.extra }, e.status);
           console.error("[api/app]", e);
           return json({ error: e instanceof Error ? e.message : "Something went wrong on the server." }, 500);
         }

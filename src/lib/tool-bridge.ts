@@ -11,6 +11,8 @@ export type ToolState = {
 export type PdtBridge = {
   ready: Promise<boolean>;
   getState: () => ToolState;
+  /** The pages of the selected document category (what a "file save" keeps) plus the category ids and names. */
+  filePayload: () => { cats: string[]; catNames: string[]; pages: unknown[] };
   setState: (s: ToolState) => void;
   reset: () => void;
   pageCount: () => number;

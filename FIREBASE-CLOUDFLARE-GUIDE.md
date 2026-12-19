@@ -84,3 +84,25 @@ Old Supabase data is not copied automatically (files are only fill-in details an
 If you need the owner's templates/home text, export them from the old site's admin panel and re-enter them in `/admin`.
 
 The old `keepalive-worker` is no longer needed (D1 never pauses). Delete that Worker in Cloudflare.
+
+## 8. Save options and payments (new)
+
+The editor's **Save** button now has two choices, stored separately in the database:
+
+| Save option | What is kept | Table | Free | After that |
+|---|---|---|---|---|
+| **Save fields** | only the details you filled in | `field_saves` | 10 saves | payment unlocks unlimited |
+| **Save file** | the pages of the selected document category (plus the details they were built from) | `file_saves` (pages in `kv_chunks`) | 1 save | the 2nd save needs a payment, then no limit |
+
+Payments are switched on for both options in the code, but only **Save file** is connected, and only for **Pakistan**
+(the country is read from Cloudflare). Everyone else sees "not available yet". To open another option or country later,
+edit `PAYMENT_REGIONS` in `src/lib/plans.server.ts`.
+
+**How a payment works (Easypaisa / JazzCash / bank):**
+1. In Cloudflare add the `PAY_...` variables from `.env.example` (at least one of `PAY_EASYPAISA_NUMBER`, `PAY_JAZZCASH_NUMBER`, `PAY_BANK_DETAILS`).
+2. When someone tries to save a 2nd file they see the price and your account details, send the money and enter the transaction ID.
+3. You open **/admin -> Payments**, check the money arrived and press **Approve**. Their account is unlocked immediately.
+   (Reject if the payment can't be found.)
+
+The tables are created and the old `documents` rows are copied into `field_saves` automatically on first run — nothing to run by hand.
+
