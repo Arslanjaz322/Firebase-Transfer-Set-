@@ -92,11 +92,13 @@ The editor's **Save** button now has two choices, stored separately in the datab
 | Save option | What is kept | Table | Free | After that |
 |---|---|---|---|---|
 | **Save fields** | only the details you filled in | `field_saves` | 10 saves | payment unlocks unlimited |
-| **Save file** | the pages of the selected document category (plus the details they were built from) | `file_saves` (pages in `kv_chunks`) | 1 save | the 2nd save needs a payment, then no limit |
+| **Save file** | the pages of the selected document category (plus the details they were built from, and any uploaded PDF / JPG / PNG image on those pages) | `file_saves` (pages in `kv_chunks`) | 1 save | the 2nd save needs a monthly payment (30 days of unlimited saves); renew each month |
 
 Payments are switched on for both options in the code, but only **Save file** is connected, and only for **Pakistan**
 (the country is read from Cloudflare). Everyone else sees "not available yet". To open another option or country later,
 edit `PAYMENT_REGIONS` in `src/lib/plans.server.ts`.
+
+**Step-by-step activation guide: see `PAYMENT-ACTIVATION-GUIDE.md`.**
 
 **How a payment works (Easypaisa / JazzCash / bank):**
 1. In Cloudflare add the `PAY_...` variables from `.env.example` (at least one of `PAY_EASYPAISA_NUMBER`, `PAY_JAZZCASH_NUMBER`, `PAY_BANK_DETAILS`).

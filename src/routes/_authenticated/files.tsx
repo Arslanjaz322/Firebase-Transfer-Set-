@@ -16,7 +16,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { useQuery } from "@tanstack/react-query";
-import { fileSavesQuery, filledLabel, filesQuery, planQuery, type FileSaveSummary, type FileSummary, type SaveKind } from "@/lib/files";
+import { fileSavesQuery, filledLabel, filesQuery, planQuery, untilLabel, type FileSaveSummary, type FileSummary, type SaveKind } from "@/lib/files";
 import { ago, longDate } from "@/lib/format";
 import { EmptyFiles } from "@/components/app/EmptyFiles";
 
@@ -59,11 +59,12 @@ function FilesPage() {
   const total = tab === "fields" ? files.length : fileSaves.length;
   const free = kp?.free ?? (tab === "fields" ? 10 : 1);
   const eyebrow = kp?.unlimited
-    ? `${total} saved · unlimited`
+    ? `${total} saved · unlimited until ${untilLabel(kp.expiresAt)}`
     : tab === "fields"
       ? `${total} of ${free} free field saves used`
       : `${total} of ${free} free file save used`;
   const atLimit = !!kp && !kp.unlimited && total >= free;
+  const canRenew = !!kp && kp.canPay && (kp.unlimited || kp.expired);
 
   return (
     <AppShell>
@@ -92,9 +93,9 @@ function FilesPage() {
             </button>
           ))}
         </div>
-        {atLimit && (
+        {(atLimit || canRenew) && (
           <Button variant="pill" className="h-9 px-4" onClick={() => setPaywall(tab)}>
-            <Lock /> Unlock unlimited
+            <Lock /> {kp?.unlimited || kp?.expired ? "Renew monthly plan" : "Unlock unlimited"}
           </Button>
         )}
       </div>

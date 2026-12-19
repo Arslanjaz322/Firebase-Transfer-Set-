@@ -49,6 +49,8 @@ export type KindPlan = {
   used: number;
   free: number;
   unlimited: boolean;
+  expiresAt: string | null;
+  expired: boolean;
   canPay: boolean;
   pending: boolean;
   price: { amount: number; currency: string } | null;
@@ -198,4 +200,11 @@ export function canSaveAnotherFile(count: number, unlimited = false) {
 export function errorMessage(e: unknown, fallback: string) {
   if (e && typeof e === "object" && "message" in e && typeof e.message === "string" && e.message) return e.message;
   return fallback;
+}
+
+/** "Active until 18 Jan 2027" for a monthly plan. */
+export function untilLabel(iso: string | null | undefined) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 }

@@ -24,6 +24,7 @@ import {
   planQuery,
   renameFile,
   suggestFileName,
+  untilLabel,
   updateFileContent,
   updateFileSave,
   validateFileName,
@@ -56,6 +57,8 @@ export const Route = createFileRoute("/tool")({
 });
 
 type FileMeta = { id: string; name: string };
+
+const imagesNote = (n: number) => (n > 0 ? ` with ${n} uploaded ${n === 1 ? "image" : "images"}` : "");
 
 function ToolPage() {
   const search = Route.useSearch();
@@ -231,9 +234,9 @@ function ToolPage() {
   }, [bridge, saving, user, file, markClean, refreshAfterSave, freshPlan]);
 
   /** The pages of the selected document category plus the details they were built from. */
-  const collectFile = useCallback((): FileSavePayload | null => {
+  const collectFile = useCallback((): (FileSavePayload & { images: number }) | null => {
     if (!bridge) return null;
-    const fp = JSON.parse(JSON.stringify(bridge.filePayload())) as { cats: string[]; catNames: string[]; pages: unknown[] };
+    const { images = 0, ...fp } = JSON.parse(JSON.stringify(bridge.filePayload())) as { cats: string[]; catNames: string[]; pages: unknown[]; images?: number };
     if (!fp.cats.length) {
       toast.error("Select a Document Category first, then save the file.");
       return null;
@@ -243,7 +246,7 @@ function ToolPage() {
       return null;
     }
     const st = JSON.parse(JSON.stringify(bridge.getState())) as ToolState;
-    return { ...fp, form: st.form, applied: st.applied, shown: st.shown };
+    return { ...fp, form: st.form, applied: st.applied, shown: st.shown, images };
   }, [bridge]);
 
   /** "File save": the generated file of the chosen category. 1 free; the 2nd needs a payment, then no limit. */
@@ -265,9 +268,10 @@ function ToolPage() {
     }
     setSaving(true);
     try {
-      await updateFileSave(fileSave.id, data);
+      const { images, ...payload } = data;
+      await updateFileSave(fileSave.id, payload);
       refreshAfterSave();
-      toast.success("File saved to your account");
+      toast.success(`File saved to your account${imagesNote(images)}`);
     } catch (e) {
       console.error("[save]", e);
       toast.error(errorMessage(e, "Couldn't save. Please try again."));
@@ -288,7 +292,8 @@ function ToolPage() {
       if (nameDialog === "create" && nameKind === "files") {
         const data = collectFile();
         if (!data) return;
-        const row = await createFileSave(nameValue, data);
+        const { images, ...payload } = data;
+        const row = await createFileSave(nameValue, payload);
         setFileSave({ id: row.id, name: row.name });
         handled.current = `|${row.id}|0|${user?.id ?? ""}`;
         if (!file) {
@@ -300,7 +305,7 @@ function ToolPage() {
         } else {
           handled.current = `${file.id}||0|${user?.id ?? ""}`;
         }
-        toast.success("File saved to My files");
+        toast.success(`File saved to My files${imagesNote(images)}`);
       } else if (nameDialog === "create") {
         // Plain JSON copy: guarantees only simple, serializable values leave the tool's iframe.
         const payload = JSON.parse(JSON.stringify(fillOnly(bridge.getState()))) as ToolState;
@@ -433,7 +438,7 @@ function ToolPage() {
                     <span className="font-semibold">Save fields</span>
                     <span className="text-xs text-muted-foreground">
                       Only the details you filled in.{" "}
-                      {plan ? (plan.fields.unlimited ? "Unlimited." : `${Math.min(plan.fields.used, plan.fields.free)} of ${plan.fields.free} free used.`) : `${MAX_FILES} free.`}
+                      {plan ? (plan.fields.unlimited ? `Unlimited until ${untilLabel(plan.fields.expiresAt)}.` : plan.fields.expired ? "Monthly plan ended - renew." : `${Math.min(plan.fields.used, plan.fields.free)} of ${plan.fields.free} free used.`) : `${MAX_FILES} free.`}
                     </span>
                   </span>
                 </DropdownMenuItem>
@@ -442,8 +447,8 @@ function ToolPage() {
                   <span className="grid">
                     <span className="font-semibold">Save file</span>
                     <span className="text-xs text-muted-foreground">
-                      The file of the selected category.{" "}
-                      {plan ? (plan.files.unlimited ? "Unlimited." : `${Math.min(plan.files.used, plan.files.free)} of ${plan.files.free} free used.`) : `${FREE_FILE_SAVES} free.`}
+                      The file of the selected category, with any uploaded PDF / JPG / PNG.{" "}
+                      {plan ? (plan.files.unlimited ? `Unlimited until ${untilLabel(plan.files.expiresAt)}.` : plan.files.expired ? "Monthly plan ended - renew." : `${Math.min(plan.files.used, plan.files.free)} of ${plan.files.free} free used.`) : `${FREE_FILE_SAVES} free.`}
                     </span>
                   </span>
                 </DropdownMenuItem>
@@ -483,7 +488,7 @@ function ToolPage() {
               <DialogTitle>{nameDialog === "rename" ? "Rename file" : nameKind === "files" ? "Save file to My files" : "Save fields to My files"}</DialogTitle>
               <DialogDescription>
                 {nameDialog === "rename" ? "Choose a new name for this file." : (
-                  <span className="inline-flex items-center gap-1.5"><Cloud className="size-3.5" /> {nameKind === "files" ? "The pages of the selected category are saved privately to your account." : "Your filled-in details are saved privately to your account."}</span>
+                  <span className="inline-flex items-center gap-1.5"><Cloud className="size-3.5" /> {nameKind === "files" ? "The pages of the selected category, including uploaded PDF / JPG / PNG images, are saved privately to your account." : "Your filled-in details are saved privately to your account."}</span>
                 )}
               </DialogDescription>
             </DialogHeader>

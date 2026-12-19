@@ -221,7 +221,7 @@ describe("data API on D1", () => {
       const db = (globalThis as Record<string, any>)["__env__"].DB;
       await db.batch([
         db.prepare("UPDATE payments SET status = 'approved' WHERE user_id = ?").bind("pay1"),
-        db.prepare("INSERT OR REPLACE INTO entitlements (user_id, kind, unlimited, payment_id, granted_at) VALUES (?, 'files', 1, 'x', ?)").bind("pay1", new Date().toISOString()),
+        db.prepare("INSERT OR REPLACE INTO entitlements (user_id, kind, unlimited, payment_id, granted_at, expires_at) VALUES (?, 'files', 1, 'x', ?, ?)").bind("pay1", new Date().toISOString(), new Date(Date.now() + 30 * 864e5).toISOString()),
       ]);
       for (let i = 0; i < 3; i++) expect((await call(t, { action: "filesaves.create", name: `more ${i}`, data })).status).toBe(200);
       expect((await call(t, { action: "plan.get" }, "PK")).body.data.files).toMatchObject({ unlimited: true, used: 4 });

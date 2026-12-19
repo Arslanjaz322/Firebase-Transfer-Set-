@@ -5,6 +5,10 @@
  *  - "files"  = File save:  the generated pages of the chosen category. Free: 1 save. The 2nd save needs a payment,
  *               after which there is no limit.
  *
+ * Payments are MONTHLY: an approved payment unlocks unlimited saves for PLAN_DAYS (30) days. When it ends the person
+ * is back to the free limit for NEW saves (everything already saved stays) until they renew. Renewing adds another
+ * 30 days on top of any time still left.
+ *
  * Payments are switched on per option and per country in PAYMENT_REGIONS. For now only the File save option is
  * connected, and only for Pakistan ("PK"). To open Field save payments later, add a country code to `fields`.
  */
@@ -14,6 +18,17 @@ export type Kind = "fields" | "files";
 export const KINDS: Kind[] = ["fields", "files"];
 
 export const FREE_LIMITS: Record<Kind, number> = { fields: 10, files: 1 };
+
+/** How long one approved payment lasts. */
+export const PLAN_DAYS = 30;
+const DAY_MS = 86_400_000;
+
+/** New end date after an approved payment: PLAN_DAYS added to whichever is later - now, or the current end date (early renewals stack). */
+export function extendedExpiry(currentExpiresAt: string | null | undefined, now = new Date()): string {
+  const cur = currentExpiresAt ? Date.parse(currentExpiresAt) : NaN;
+  const base = Number.isFinite(cur) && cur > now.getTime() ? cur : now.getTime();
+  return new Date(base + PLAN_DAYS * DAY_MS).toISOString();
+}
 
 /** Countries (ISO codes) where paying is connected, per option. */
 export const PAYMENT_REGIONS: Record<Kind, string[]> = {
@@ -58,6 +73,10 @@ export type KindPlan = {
   used: number;
   free: number;
   unlimited: boolean;
+  /** When the paid month ends (null if never paid). */
+  expiresAt: string | null;
+  /** True when they paid before but the month has ended - they need to renew. */
+  expired: boolean;
   canPay: boolean;
   pending: boolean;
   price: { amount: number; currency: string } | null;
@@ -77,27 +96,38 @@ export async function countSaves(db: D1Database, uid: string, kind: Kind) {
   return row?.c ?? 0;
 }
 
-export async function isUnlimited(db: D1Database, uid: string, kind: Kind) {
+export async function getExpiry(db: D1Database, uid: string, kind: Kind) {
   const row = await db
-    .prepare("SELECT unlimited FROM entitlements WHERE user_id = ? AND kind = ?")
+    .prepare("SELECT expires_at FROM entitlements WHERE user_id = ? AND kind = ? AND unlimited = 1")
     .bind(uid, kind)
-    .first<{ unlimited: number }>();
-  return !!row?.unlimited;
+    .first<{ expires_at: string | null }>();
+  return row ? (row.expires_at ?? "") : null;
+}
+
+/** True while a paid month is running. */
+export async function isUnlimited(db: D1Database, uid: string, kind: Kind) {
+  const exp = await getExpiry(db, uid, kind);
+  return !!exp && Date.parse(exp) > Date.now();
 }
 
 export async function getPlan(db: D1Database, uid: string, country: string | null): Promise<Plan> {
   const [fUsed, gUsed, ents, pend] = await Promise.all([
     countSaves(db, uid, "fields"),
     countSaves(db, uid, "files"),
-    db.prepare("SELECT kind, unlimited FROM entitlements WHERE user_id = ?").bind(uid).all<{ kind: Kind; unlimited: number }>(),
+    db.prepare("SELECT kind, unlimited, expires_at FROM entitlements WHERE user_id = ?").bind(uid).all<{ kind: Kind; unlimited: number; expires_at: string | null }>(),
     db.prepare("SELECT kind FROM payments WHERE user_id = ? AND status = 'pending'").bind(uid).all<{ kind: Kind }>(),
   ]);
-  const unlimited = new Set(ents.results.filter((e) => e.unlimited).map((e) => e.kind));
+  const nowMs = Date.now();
+  const expiry = new Map<Kind, string>();
+  for (const e of ents.results) if (e.unlimited) expiry.set(e.kind, e.expires_at ?? "");
+  const unlimited = new Set([...expiry].filter(([, x]) => x && Date.parse(x) > nowMs).map(([k]) => k));
   const pending = new Set(pend.results.map((p) => p.kind));
   const make = (kind: Kind, used: number): KindPlan => ({
     used,
     free: FREE_LIMITS[kind],
     unlimited: unlimited.has(kind),
+    expiresAt: expiry.get(kind) || null,
+    expired: expiry.has(kind) && !unlimited.has(kind),
     canPay: canPay(kind, country),
     pending: pending.has(kind),
     price: priceFor(kind),

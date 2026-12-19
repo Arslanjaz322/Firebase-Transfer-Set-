@@ -26,7 +26,7 @@ export function PaymentsPanel() {
     try {
       const res = await review({ data: { id: p.id, decision, note: notes[p.id] } });
       if (!res.ok) toast.error(res.error);
-      else toast.success(decision === "approve" ? "Approved — unlimited saves unlocked" : "Payment rejected");
+      else toast.success(decision === "approve" ? "Approved — unlimited saves active for 30 days" : "Payment rejected");
       await qc.invalidateQueries({ queryKey: ["admin-payments"] });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Couldn't update the payment.");

@@ -41,8 +41,8 @@ class ApiError extends Error {
 function paymentRequired(kind: Kind) {
   const msg =
     kind === "files"
-      ? `Your free file save is used. Make a payment to save more files (no limit after payment).`
-      : `You have used your ${FREE_LIMITS.fields} free field saves. Make a payment to save unlimited fields.`;
+      ? `Your free file save is used. Make a monthly payment to save more files (no limit while it is active).`
+      : `You have used your ${FREE_LIMITS.fields} free field saves. Make a monthly payment to save unlimited fields.`;
   return new ApiError(msg, 402, "payment_required", { kind });
 }
 
@@ -289,7 +289,7 @@ async function createPayment(db: D1Database, uid: string, country: string | null
   if (!canPay(kind, country)) {
     throw new ApiError("Payments for this option aren't available in your country yet.", 403, "payment_unavailable", { kind });
   }
-  if (await isUnlimited(db, uid, kind)) throw new ApiError("You have already unlocked unlimited saves for this option.");
+  // No "already unlocked" block: paying again while a month is running is a renewal and adds 30 days.
 
   const method = str(b["method"], 20);
   if (!(PAYMENT_METHODS as readonly string[]).includes(method) || !payInstructions().methods.some((m) => m.id === method)) {

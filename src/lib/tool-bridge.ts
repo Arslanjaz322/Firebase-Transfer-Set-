@@ -11,8 +11,9 @@ export type ToolState = {
 export type PdtBridge = {
   ready: Promise<boolean>;
   getState: () => ToolState;
-  /** The pages of the selected document category (what a "file save" keeps) plus the category ids and names. */
-  filePayload: () => { cats: string[]; catNames: string[]; pages: unknown[] };
+  /** The pages of the selected document category (what a "file save" keeps) plus the category ids and names.
+   *  Each page also carries its uploaded PDF / JPG / PNG (as a compressed image) in `pages[i].bg`; `images` is how many. */
+  filePayload: () => { cats: string[]; catNames: string[]; pages: unknown[]; images?: number };
   setState: (s: ToolState) => void;
   reset: () => void;
   pageCount: () => number;

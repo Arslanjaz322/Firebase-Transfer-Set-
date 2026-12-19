@@ -6,16 +6,16 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { createPayment, errorMessage, FREE_FILE_SAVES, MAX_FILES, type Plan, type SaveKind } from "@/lib/files";
+import { createPayment, errorMessage, FREE_FILE_SAVES, MAX_FILES, untilLabel, type Plan, type SaveKind } from "@/lib/files";
 
 const COPY: Record<SaveKind, { title: string; used: string; unlocked: string }> = {
   fields: {
-    title: "Unlock unlimited field saves",
+    title: "Unlock unlimited field saves (monthly)",
     used: `You have used your ${MAX_FILES} free field saves.`,
     unlocked: "unlimited field saves",
   },
   files: {
-    title: "Unlock unlimited file saves",
+    title: "Unlock unlimited file saves (monthly)",
     used: `You have used your ${FREE_FILE_SAVES} free file save.`,
     unlocked: "unlimited file saves",
   },
@@ -49,6 +49,12 @@ export function PaywallDialog({ kind, plan, onClose }: { kind: SaveKind | null; 
 
   if (!kind) return null;
   const copy = COPY[kind];
+  const title = kp?.unlimited ? copy.title.replace("Unlock", "Renew") : kp?.expired ? copy.title.replace("Unlock", "Renew") : copy.title;
+  const used = kp?.unlimited
+    ? `Your monthly plan is active until ${untilLabel(kp.expiresAt)}. Paying now adds 30 more days.`
+    : kp?.expired
+      ? `Your monthly plan ended on ${untilLabel(kp.expiresAt)}. Renew to keep saving without limits - everything you saved stays safe.`
+      : copy.used;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -72,7 +78,7 @@ export function PaywallDialog({ kind, plan, onClose }: { kind: SaveKind | null; 
         {sent ? <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-brand" /> : <Clock className="mt-0.5 size-5 shrink-0 text-warning" />}
         <p>
           {sent ? "Thank you! Your payment details were sent." : "Your payment is waiting for review."} As soon as it is confirmed, {copy.unlocked} are
-          switched on for your account. You can keep working in the meantime.
+          switched on (or extended by 30 days) for your account. You can keep working in the meantime.
         </p>
       </div>
     );
@@ -96,7 +102,7 @@ export function PaywallDialog({ kind, plan, onClose }: { kind: SaveKind | null; 
       <form onSubmit={submit} className="space-y-4">
         {kp.price && (
           <div className="flex items-baseline justify-between rounded-2xl bg-secondary/60 px-4 py-3">
-            <span className="text-sm text-muted-foreground">One-time payment</span>
+            <span className="text-sm text-muted-foreground">{kp.unlimited ? "Renew for another month" : kp.expired ? "Renew for 1 month" : "Per month (30 days)"}</span>
             <span className="text-xl font-semibold">
               {kp.price.currency} {kp.price.amount.toLocaleString()}
             </span>
@@ -145,9 +151,9 @@ export function PaywallDialog({ kind, plan, onClose }: { kind: SaveKind | null; 
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Lock className="size-4 text-brand" /> {copy.title}
+            <Lock className="size-4 text-brand" /> {title}
           </DialogTitle>
-          <DialogDescription>{copy.used}</DialogDescription>
+          <DialogDescription>{used}</DialogDescription>
         </DialogHeader>
         {body}
         {showClose && (

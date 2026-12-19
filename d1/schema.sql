@@ -100,6 +100,7 @@ CREATE TABLE IF NOT EXISTS entitlements (
   unlimited INTEGER NOT NULL DEFAULT 1,
   payment_id TEXT,
   granted_at TEXT NOT NULL,
+  expires_at TEXT,            -- monthly plan: access ends here; paying again (renew) adds 30 days
   PRIMARY KEY (user_id, kind)
 );
 CREATE TABLE IF NOT EXISTS payments (

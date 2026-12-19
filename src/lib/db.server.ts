@@ -80,6 +80,19 @@ export function getDb(): Promise<D1Database> {
             db.prepare("INSERT OR IGNORE INTO migrations (name, applied_at) VALUES (?, ?)").bind(name, nowIso()),
           ]);
         }
+        // Payments are monthly: each unlock lasts 30 days. Add the expiry column once; existing unlocks get 30 days from when they were granted.
+        const m2 = "entitlements_expires_at";
+        if (!(await db.prepare("SELECT name FROM migrations WHERE name = ?").bind(m2).first())) {
+          try {
+            await db.prepare("ALTER TABLE entitlements ADD COLUMN expires_at TEXT").run();
+          } catch (e) {
+            if (!/duplicate column/i.test(e instanceof Error ? e.message : String(e))) throw e;
+          }
+          await db.batch([
+            db.prepare("UPDATE entitlements SET expires_at = strftime('%Y-%m-%dT%H:%M:%fZ', granted_at, '+30 days') WHERE expires_at IS NULL"),
+            db.prepare("INSERT OR IGNORE INTO migrations (name, applied_at) VALUES (?, ?)").bind(m2, nowIso()),
+          ]);
+        }
         return db;
       })
       .catch((e) => {

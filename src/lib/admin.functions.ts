@@ -132,7 +132,7 @@ export const adminPayments = createServerFn({ method: "GET" }).handler(async ():
   return results;
 });
 
-/** Approve (unlocks unlimited saves for that option) or reject a payment request. */
+/** Approve (unlocks unlimited saves for that option for 30 days; approving a renewal adds another 30 days) or reject a payment request. */
 export const adminReviewPayment = createServerFn({ method: "POST" })
   .inputValidator((d) =>
     z.object({ id: z.string().min(1).max(64), decision: z.enum(["approve", "reject"]), note: z.string().max(300).optional() }).parse(d),
@@ -150,11 +150,17 @@ export const adminReviewPayment = createServerFn({ method: "POST" })
     const now = nowIso();
     const note = data.note?.trim() || null;
     if (data.decision === "approve") {
+      const { extendedExpiry } = await import("./plans.server");
+      const cur = await db
+        .prepare("SELECT expires_at FROM entitlements WHERE user_id = ? AND kind = ?")
+        .bind(pay.user_id, pay.kind)
+        .first<{ expires_at: string | null }>();
+      const expires = extendedExpiry(cur?.expires_at);
       await db.batch([
         db.prepare("UPDATE payments SET status = 'approved', note = ?, reviewed_at = ? WHERE id = ? AND status = 'pending'").bind(note, now, pay.id),
         db
-          .prepare("INSERT OR REPLACE INTO entitlements (user_id, kind, unlimited, payment_id, granted_at) VALUES (?, ?, 1, ?, ?)")
-          .bind(pay.user_id, pay.kind, pay.id, now),
+          .prepare("INSERT OR REPLACE INTO entitlements (user_id, kind, unlimited, payment_id, granted_at, expires_at) VALUES (?, ?, 1, ?, ?, ?)")
+          .bind(pay.user_id, pay.kind, pay.id, now, expires),
       ]);
     } else {
       await db.prepare("UPDATE payments SET status = 'rejected', note = ?, reviewed_at = ? WHERE id = ? AND status = 'pending'").bind(note, now, pay.id).run();
